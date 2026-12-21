@@ -441,7 +441,7 @@ later required).
 
 ## 8. Phased Delivery Recommendation
 
-Release cadence: one major line per calendar year, containing ten minors (`v26.0` through `v26.9`); within each minor, `Alpha.1` through `Alpha.9` ship as GitHub Pre-Releases at a normal cadence of one Alpha every two weeks; the minor official is the bare version number (a GitHub Release), with Alpha.9 as its release candidate. The annual edition (e.g. `v26.2026`) ships each December. May 2027 is the estimated delivery date for all currently committed deliverables. The Phase breakdown below describes work content and go/no-go criteria only and is not pinned to specific version numbers; the minors and Alphas each Phase actually spans are determined by progress.
+Release cadence: one major line opened per calendar year; within a major line, minor numbers are monotonic non-negative integers with no upper cap (`v26.0` ... `v26.9`, then `v26.10`, `v26.11`, ... when needed; overflow past 9 is expected for a large project). Within each minor, `Alpha.1` through `Alpha.9` ship as GitHub Pre-Releases at a normal cadence of one Alpha every two weeks; the minor official is the bare version number (a GitHub Release), with Alpha.9 as its release candidate. The annual edition (e.g. `v26.2026`) ships each December as a final pass over the latest GA minor at that cut; later overflow minors do not retroactively change an already shipped annual edition. May 2027 is the estimated delivery date for all currently committed deliverables. The Phase breakdown below describes work content and go/no-go criteria only and is not pinned to specific version numbers; the minors and Alphas each Phase actually spans are determined by progress.
 
 ### Phase 0: JE foundation
 

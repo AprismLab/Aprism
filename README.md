@@ -57,10 +57,10 @@ Project decisions, architecture, and session history are tracked in [FACT.md](FA
 
 Format: `v<Year>.<minor>[-Alpha.<n>][-<MCEdit>-<MCVer>]` (Phase is internal-only, not shown publicly)
 
-- Major line: one per calendar year. `v26` = the 2026 line, containing ten minors `v26.0` ... `v26.9`.
+- Major line: one per calendar year. `v26` = the 2026 line. Minor numbers are monotonically increasing non-negative integers with no upper cap: after `v26.9` the line continues with `v26.10`, `v26.11`, ... whenever more minors are needed. Minor overflow past 9 is expected for a large project and is not an error.
 - Development (public): within each minor, `v26.0-Alpha.1` ... `v26.0`, shipped as GitHub Pre-Releases; normal cadence one Alpha every two weeks.
 - Minor official: bare version number, e.g. `v26.2`, shipped as a GitHub Release. Alpha.9 is the release candidate; "Alpha 10" is never used.
-- Annual edition: `v26.2026` (final improvement pass over `v26.9`), each December, GitHub Release.
+- Annual edition: `v26.2026` (final improvement pass over the latest GA minor available at the December cut; for 2026, `v26.9`), each December, GitHub Release. Later overflow minors do not retroactively change an already shipped annual edition.
 - Internal dev tag: `v26.0-Alpha.1-Phase0` ... (Phase tracked only in FACT.md)
 - Example artifact: `Aprism-v26.0-JE-26.2.jar`
 - Beta is not planned.
