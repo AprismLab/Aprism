@@ -8,8 +8,8 @@ plugins {
 
 group = 'com.aprism'
 // The plugin version IS the loader baseline it stamps into .aje manifests
-// (v26.9). Keep it in step with the loader line in gradle.properties.
-version = providers.gradleProperty('aprismVersion').getOrElse('v26.9')
+// (v26.2026). Keep it in step with the loader line in gradle.properties.
+version = providers.gradleProperty('aprismVersion').getOrElse('v26.2026')
 
 // Expose the version as the package implementation version so the plugin can
 // resolve its own baseline at runtime (getImplementationVersion()).
