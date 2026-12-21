@@ -79,7 +79,8 @@ public final class FabricManifestReader {
                 ? readEntrypoints(json.getAsJsonObject("entrypoints"))
                 : Map.of();
 
-        List<String> mixins = json.has("mixins") ? readStringList(json.getAsJsonArray("mixins")) : List.of();
+        List<String> mixins = json.has("mixins")
+                ? readMixinConfigs(json.getAsJsonArray("mixins")) : List.of();
         Map<String, String> depends = json.has("depends") ? readStringMap(json.getAsJsonObject("depends")) : Map.of();
         List<String> provides = json.has("provides") ? readStringList(json.getAsJsonArray("provides")) : List.of();
 
@@ -103,9 +104,62 @@ public final class FabricManifestReader {
         for (String phase : entrypoints.keySet()) {
             JsonElement element = entrypoints.get(phase);
             if (element.isJsonArray()) {
-                out.put(phase, readStringList(element.getAsJsonArray()));
+                out.put(phase, readEntrypointList(element.getAsJsonArray()));
             } else if (element.isJsonPrimitive()) {
                 out.put(phase, List.of(element.getAsString()));
+            } else if (element.isJsonObject()) {
+                // Single object-form entrypoint: {"adapter": "...", "value": "..."}.
+                String value = readEntrypointValue(element.getAsJsonObject());
+                if (value != null) {
+                    out.put(phase, List.of(value));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<String> readEntrypointList(JsonArray array) {
+        List<String> out = new ArrayList<>();
+        for (JsonElement element : array) {
+            if (element.isJsonObject()) {
+                // Object-form entrypoints are standard Fabric loader syntax. The
+                // class name lives in "value"; "adapter" selects a custom adapter
+                // which Aprism does not support, so only the plain adapter-less
+                // form is projected. Entries without a usable "value" are skipped
+                // rather than stringified into an invalid class name.
+                String value = readEntrypointValue(element.getAsJsonObject());
+                if (value != null) {
+                    out.add(value);
+                }
+            } else if (element.isJsonPrimitive()) {
+                out.add(element.getAsString());
+            }
+        }
+        return out;
+    }
+
+    private static String readEntrypointValue(JsonObject object) {
+        if (object.has("adapter")) {
+            return null;
+        }
+        JsonElement value = object.get("value");
+        if (value == null || !value.isJsonPrimitive()) {
+            return null;
+        }
+        String name = value.getAsString();
+        return name.isBlank() ? null : name;
+    }
+
+    private static List<String> readMixinConfigs(JsonArray array) {
+        List<String> out = new ArrayList<>();
+        for (JsonElement element : array) {
+            if (element.isJsonObject()) {
+                JsonElement config = element.getAsJsonObject().get("config");
+                if (config != null && config.isJsonPrimitive()) {
+                    out.add(config.getAsString());
+                }
+            } else if (element.isJsonPrimitive()) {
+                out.add(element.getAsString());
             }
         }
         return out;
@@ -114,11 +168,7 @@ public final class FabricManifestReader {
     private static List<String> readStringList(JsonArray array) {
         List<String> out = new ArrayList<>();
         for (JsonElement element : array) {
-            if (element.isJsonObject()) {
-                out.add(element.toString());
-            } else {
-                out.add(element.getAsString());
-            }
+            out.add(element.getAsString());
         }
         return out;
     }

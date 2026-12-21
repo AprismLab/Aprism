@@ -1392,6 +1392,12 @@ public final class AprismRuntime {
      */
     public void bootstrapProduction(Path gameRoot, String side) throws DependencyResolutionException {
         ensureInitialized();
+        // Publish the distribution side before extensions initialize so
+        // loader-support extensions can configure their host environment shims
+        // (e.g. FabricLoader.getEnvironmentType) from the real launch side.
+        String publishedSide = side == null || side.isBlank()
+                ? "client" : side.trim().toLowerCase(java.util.Locale.ROOT);
+        System.setProperty("aprism.side", publishedSide);
         loadReport = new LoadReport();
         performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
         // v26.7-Alpha.2: deep foreign-loader mods (JEI-class) query vanilla
