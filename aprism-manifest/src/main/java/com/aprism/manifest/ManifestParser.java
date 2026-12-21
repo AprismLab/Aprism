@@ -12,9 +12,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import com.aprism.manifest.fallback.FabricManifestReader;
 import com.aprism.manifest.fallback.ForgeManifestReader;
 import com.aprism.manifest.fallback.NeoForgeManifestReader;
 import com.google.gson.Gson;
+import com.google.gson.JsonParser;
 
 /**
  * Parses Aprism manifests from a variety of sources, including native
@@ -91,21 +93,13 @@ public final class ManifestParser {
      */
     public Optional<AprismManifest> tryParseFabricManifest(Path jarFile) {
         return readJarEntry(jarFile, FABRIC_MANIFEST).map(json -> {
-            FabricModJson fmj = GSON.fromJson(json, FabricModJson.class);
-            return new AprismManifest(
-                    1,
-                    nullTo(fmj.id, ""),
-                    nullTo(fmj.version, ""),
-                    nullTo(fmj.name, fmj.id),
-                    nullTo(fmj.description, ""),
-                    "*",
-                    fmj.entrypoints == null ? Map.of() : fmj.entrypoints,
-                    fmj.mixins == null ? List.of() : fmj.mixins,
-                    fmj.depends == null ? Map.of() : fmj.depends,
-                    Map.of(),
-                    fmj.accessWidener,
-                    fmj.provides == null ? List.of() : fmj.provides,
-                    Map.of());
+            try {
+                return FabricManifestReader.parse(
+                        JsonParser.parseString(json).getAsJsonObject());
+            } catch (ManifestException.ManifestParseException e) {
+                throw new IllegalStateException(
+                        "Invalid fabric.mod.json in " + jarFile + ": " + e.getMessage(), e);
+            }
         });
     }
 
@@ -346,19 +340,6 @@ public final class ManifestParser {
 
     private static String nullTo(String value, String fallback) {
         return value == null ? fallback : value;
-    }
-
-    /** Minimal Gson model of {@code fabric.mod.json}. */
-    private static final class FabricModJson {
-        String id;
-        String version;
-        String name;
-        String description;
-        String accessWidener;
-        Map<String, List<String>> entrypoints;
-        List<String> mixins;
-        Map<String, String> depends;
-        List<String> provides;
     }
 
     /** Minimal Gson model of {@code litemod.json}. */
