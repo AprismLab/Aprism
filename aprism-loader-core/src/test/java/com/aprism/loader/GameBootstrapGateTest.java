@@ -41,10 +41,42 @@ class GameBootstrapGateTest {
         }
     }
 
+    /**
+     * Simulates MC 26.2's Bootstrap: checkBootstrapCalled succeeds from the
+     * very first statement (entry flag), while bootstrapDuration is written
+     * only after the final statement.
+     */
+    public static final class CompletionProbe {
+        public static final java.util.concurrent.atomic.AtomicLong
+                bootstrapDuration = new java.util.concurrent.atomic.AtomicLong();
+
+        public static void checkBootstrapCalled(
+                java.util.function.Supplier<String> message) {
+            // deliberately always succeeds, matching Bootstrap.bootStrap()
+            // setting isBootstrapped=true at entry
+        }
+    }
+
     @AfterEach
     void restoreDefaults() {
         GameBootstrapGate.setProbeNames(DEFAULT_CLASS, DEFAULT_METHOD);
         Probe.bootstrapped = false;
+        CompletionProbe.bootstrapDuration.set(0L);
+    }
+
+    @Test
+    void completionMarkerWinsOverEarlyEntryFlag() {
+        GameBootstrapGate.setProbeNames(
+                "com.aprism.loader.GameBootstrapGateTest$CompletionProbe",
+                "checkBootstrapCalled");
+        CompletionProbe.bootstrapDuration.set(0L);
+        assertThat(GameBootstrapGate.isVanillaBootstrapped())
+                .as("entry flag must not count as completed bootstrap")
+                .isFalse();
+        CompletionProbe.bootstrapDuration.set(1L);
+        assertThat(GameBootstrapGate.isVanillaBootstrapped())
+                .as("duration written at end of bootstrap completes gate")
+                .isTrue();
     }
 
     @Test

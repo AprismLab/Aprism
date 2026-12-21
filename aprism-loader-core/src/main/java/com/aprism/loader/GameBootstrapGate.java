@@ -55,6 +55,12 @@ public final class GameBootstrapGate {
     public static final String VANILLA_BOOTSTRAP_CLASS = "net.minecraft.server.Bootstrap";
     /** Official vanilla probe method (translated on obfuscated profiles). */
     public static final String VANILLA_CHECK_METHOD = "checkBootstrapCalled";
+    /**
+     * Completion marker field written only at the end of
+     * {@code Bootstrap.bootStrap()}. Unlike {@code isBootstrapped} (flipped
+     * true at entry) this stays zero until the whole bootstrap finishes.
+     */
+    public static final String VANILLA_DURATION_FIELD = "bootstrapDuration";
 
     /**
      * Active probe names. Defaults are the official vanilla names; on
@@ -164,6 +170,23 @@ public final class GameBootstrapGate {
     static boolean isVanillaBootstrapped() {
         try {
             Class<?> bootstrap = Class.forName(probeClassName);
+            // v26.10-Alpha.1 live finding: `isBootstrapped` is set at the
+            // ENTRY of Bootstrap.bootStrap(), so checkBootstrapCalled()
+            // returns successfully while vanilla is still initializing
+            // Items/DataComponents. Dispatching then deadlocks class init.
+            // bootstrapDuration is written only after the final statement
+            // of bootStrap(), so prefer it when present.
+            try {
+                java.lang.reflect.Field durationField =
+                        bootstrap.getDeclaredField(VANILLA_DURATION_FIELD);
+                durationField.setAccessible(true);
+                Object value = durationField.get(null);
+                if (value instanceof java.util.concurrent.atomic.AtomicLong duration) {
+                    return duration.get() > 0L;
+                }
+            } catch (NoSuchFieldException legacyProfile) {
+                // fall through to the legacy entry-flag probe below
+            }
             java.lang.reflect.Method check = bootstrap.getDeclaredMethod(
                     probeMethodName, Supplier.class);
             check.setAccessible(true);
