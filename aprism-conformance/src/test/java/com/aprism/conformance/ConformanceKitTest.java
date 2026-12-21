@@ -38,6 +38,17 @@ class ConformanceKitTest {
     }
 
     @Test
+    void hostileRegressionProbeIsPartOfDefaultMatrix() {
+        CoverageMatrix matrix = ConformanceKit.runAll();
+        CoverageMatrix.Cell hostile = matrix.cells().stream()
+                .filter(c -> c.capability().equals("hostile-input regression sweep"))
+                .findFirst().orElseThrow();
+        assertEquals(CoverageMatrix.Status.CONTRACT_ONLY, hostile.status(),
+                "hostile sweep must pass in the default kit");
+        assertTrue(hostile.evidence().contains("executed by ConformanceKit"));
+    }
+
+    @Test
     void failedProbeDowngradesVerifiedCell() {
         CoverageMatrix.Cell claimed = new CoverageMatrix.Cell("x", "y", "z",
                 CoverageMatrix.Status.VERIFIED_LIVE, "evidence");
