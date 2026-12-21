@@ -172,6 +172,11 @@ public final class AprismRuntime {
     /** Rendering provider registry (v26.3-Alpha.5, goal #9; experimental). */
     private final RenderingRegistry renderingRegistry = new RenderingRegistry();
     private LoadReport loadReport;
+    /** Guards early pre-freeze common lifecycle + content binding (v26.10-Alpha.1). */
+    private final java.util.concurrent.atomic.AtomicBoolean preFreezeContentDispatched =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    /** Guards once-only bootstrap hook registration when bootstrapProduction runs. */
+    private boolean preFreezeHookRegistered;
 
     private String aprismVersion;
     private String mcEdit;
@@ -1399,7 +1404,24 @@ public final class AprismRuntime {
                 ? "client" : side.trim().toLowerCase(java.util.Locale.ROOT);
         System.setProperty("aprism.side", publishedSide);
         loadReport = new LoadReport();
+        preFreezeContentDispatched.set(false);
+        preFreezeHookRegistered = false;
         performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
+        // v26.10-Alpha.1: vanilla freezes BuiltInRegistries inside
+        // Bootstrap.bootStrap() (after Items/Blocks initialization). Mods must
+        // get their common lifecycle and live content binding BEFORE that
+        // freeze, otherwise Registry.register throws "can't create intrusive
+        // holders" and "coverage" would be a hollow runtime-only record.
+        // BuiltInRegistries.bootStrap() entry is exactly that window: vanilla
+        // Items/Blocks classes are initialized, the registry exists and is
+        // still unfrozen. Register the low-level on-enter hook before any MC
+        // class loads.
+        if (!preFreezeHookRegistered) {
+            MethodHookRegistry.register(
+                    "net/minecraft/core/registries/BuiltInRegistries",
+                    "bootStrap", "()V", this::dispatchPreFreezeContent);
+            preFreezeHookRegistered = true;
+        }
         // v26.7-Alpha.2: deep foreign-loader mods (JEI-class) query vanilla
         // registries during construction. At premain time the registries are
         // not yet frozen, so when the bootstrap probe is available we defer
@@ -1438,17 +1460,18 @@ public final class AprismRuntime {
     private void dispatchProductionStages(Path gameRoot, String side,
             boolean deferredDispatch)
             throws DependencyResolutionException {
-        invokeCommonLifecycle();
-        // v26.7-Alpha.1: bind Aprism-native content into the real MC
-        // registries. This stage runs AFTER vanilla bootstrap (the
-        // GameBootstrapGate defers it), so registries are initialized and
-        // still writable - direct bind, fail-closed per entry.
-        if (!"BE".equalsIgnoreCase(mcEdit)) {
-            try {
-                ContentBindingRunner.bindNow(gameRegistries,
-                        mcProfile == McProfile.REMAPPED, officialMappings);
-            } catch (Throwable t) {
-                LOG.warning("Content binding failed: " + t);
+        if (!preFreezeContentDispatched.get()) {
+            invokeCommonLifecycle();
+            // Fallback for hosts where the BuiltInRegistries.bootStrap hook
+            // never fired: attempt binding post-bootstrap, fail-closed per
+            // entry (vanilla registry freeze usually rejects this).
+            if (!"BE".equalsIgnoreCase(mcEdit)) {
+                try {
+                    ContentBindingRunner.bindNow(gameRegistries,
+                            mcProfile == McProfile.REMAPPED, officialMappings);
+                } catch (Throwable t) {
+                    LOG.warning("Content binding failed: " + t);
+                }
             }
         }
         // v26.7-Alpha.2: attempt command binding into the live Brigadier
@@ -1850,6 +1873,39 @@ public final class AprismRuntime {
             case SETUP -> mod.onSetup(context);
             case COMPLETE -> mod.onComplete(context);
             case CLIENT, SERVER -> mod.onInitialize(context);
+        }
+    }
+
+    /**
+     * Early pre-freeze dispatch: runs mods' common lifecycle and binds their
+     * registered content into Minecraft's still-writable registries. Invoked
+     * from the low-level hook injected at
+     * {@code BuiltInRegistries.bootStrap()} entry (v26.10-Alpha.1) and
+     * idempotent, so the normal post-bootstrap path can safely call it too.
+     */
+    public void dispatchPreFreezeContent() {
+        if (!preFreezeContentDispatched.compareAndSet(false, true)) {
+            return;
+        }
+        LOG.info("[contentbind] pre-freeze dispatch at BuiltInRegistries.bootStrap entry");
+        try {
+            invokeCommonLifecycle();
+        } catch (Throwable t) {
+            LOG.warning("Pre-freeze common lifecycle failed: " + t);
+        }
+        if (!"BE".equalsIgnoreCase(mcEdit)) {
+            try {
+                var results = ContentBindingRunner.bindNow(gameRegistries,
+                        mcProfile == McProfile.REMAPPED, officialMappings);
+                long ok = results.stream()
+                        .filter(com.aprism.loader.contentbind.GameContentBindingInstaller
+                                .BindingResult::ok)
+                        .count();
+                LOG.info("[contentbind] pre-freeze bound " + ok + "/"
+                        + results.size() + " unit(s)");
+            } catch (Throwable t) {
+                LOG.warning("Pre-freeze content binding failed: " + t);
+            }
         }
     }
 
