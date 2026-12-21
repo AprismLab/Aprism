@@ -20,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.aprism.api.AprismPhase;
 import com.aprism.api.ExtensionType;
 import com.aprism.api.ExtensionContext;
+import com.aprism.loader.fabric.FabricLoaderSupport;
 import com.aprism.loader.testexts.DynamicSupportExtension;
 import com.aprism.loader.testexts.LifecycleRecordingExtension;
 import com.aprism.loader.testexts.RecordingExtension;
@@ -68,6 +69,7 @@ class AprismRuntimeTest {
         // Shutdown the runtime to release the classloader's file locks on
         // mod jars before @TempDir tries to delete them (Windows file locking)
         AprismRuntime.instance().shutdown();
+        System.clearProperty(FabricLoaderSupport.VERSION_PROPERTY);
     }
 
     @Nested
@@ -210,6 +212,39 @@ class AprismRuntimeTest {
                     AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
                     .hasMessageContaining("requires")
                     .hasMessageContaining("aprism");
+        }
+    }
+
+    @Nested
+    class FabricLoaderEnvironment {
+        @Test
+        void acceptsModRequiring020WhenConfiguredTo020() throws Exception {
+            System.setProperty(FabricLoaderSupport.VERSION_PROPERTY, "0.20.1");
+            writeAep(gameRoot.resolve("aprism-extensions").resolve("Fabric-Support.aep"),
+                    loaderSupportAepJson("Fa"));
+            writeJar(gameRoot.resolve("fabric-mods").resolve("modern.jar"),
+                    "fabric.mod.json", fabricModJson("modernmod", "1.0.0",
+                            java.util.Map.of("fabricloader", ">=0.20.0")));
+
+            AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
+
+            assertThat(AprismRuntime.instance().getMod("modernmod")).isNotNull();
+        }
+
+        @Test
+        void rejectsModRequiring020WhenConfiguredTo019() throws Exception {
+            System.setProperty(FabricLoaderSupport.VERSION_PROPERTY, "0.19.3");
+            writeAep(gameRoot.resolve("aprism-extensions").resolve("Fabric-Support.aep"),
+                    loaderSupportAepJson("Fa"));
+            writeJar(gameRoot.resolve("fabric-mods").resolve("modern.jar"),
+                    "fabric.mod.json", fabricModJson("modernmod", "1.0.0",
+                            java.util.Map.of("fabricloader", ">=0.20.0")));
+
+            assertThatThrownBy(() ->
+                    AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
+                    .hasMessageContaining("requires")
+                    .hasMessageContaining("fabricloader")
+                    .hasMessageContaining("0.19.3");
         }
     }
 
@@ -1030,5 +1065,27 @@ class AprismRuntimeTest {
                   "environment": "*"
                 }
                 """.formatted(id, version, id);
+    }
+
+    private static String fabricModJson(String id, String version,
+            java.util.Map<String, String> depends) {
+        StringBuilder deps = new StringBuilder();
+        for (var entry : depends.entrySet()) {
+            if (deps.length() > 0) {
+                deps.append(',');
+            }
+            deps.append('"').append(entry.getKey()).append("\":\"")
+                    .append(entry.getValue()).append('"');
+        }
+        return """
+                {
+                  "schemaVersion": 1,
+                  "id": "%s",
+                  "version": "%s",
+                  "name": "%s",
+                  "environment": "*",
+                  "depends": {%s}
+                }
+                """.formatted(id, version, id, deps);
     }
 }

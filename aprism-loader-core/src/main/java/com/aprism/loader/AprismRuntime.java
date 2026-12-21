@@ -1209,7 +1209,7 @@ public final class AprismRuntime {
         // (loader, game, java) that Fabric mods declare but that are not mods.
         Map<String, String> environment = new HashMap<>();
         environment.put("minecraft", mcVersion != null ? mcVersion : "");
-        environment.put("fabricloader", ModDiscoverer.FABRIC_LOADER_VERSION);
+        environment.put("fabricloader", com.aprism.loader.fabric.FabricLoaderSupport.currentVersion());
         environment.put("neoforge", ModDiscoverer.NEOFORGE_LOADER_VERSION);
         environment.put("forge", ModDiscoverer.FORGE_LOADER_VERSION);
         environment.put("quilt_loader", ModDiscoverer.QUILT_LOADER_VERSION);

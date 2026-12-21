@@ -39,11 +39,16 @@ public final class ModDiscoverer {
     public static final String FABRIC_KEY = "Fa";
 
     /**
-     * The Fabric Loader version that Aprism's Fabric-Support emulates. Fabric
-     * mods declare {@code depends.fabricloader} ranges against this value; it
-     * mirrors the loader version in {@code gradle/libs.versions.toml}.
+     * The default Fabric Loader version that Aprism's Fabric-Support emulates.
+     * Fabric mods declare {@code depends.fabricloader} ranges against the
+     * runtime-selected version; see
+     * {@link com.aprism.loader.fabric.FabricLoaderSupport#currentVersion()}.
+     *
+     * @deprecated use {@link com.aprism.loader.fabric.FabricLoaderSupport#currentVersion()}
      */
-    public static final String FABRIC_LOADER_VERSION = "0.19.3";
+    @Deprecated
+    public static final String FABRIC_LOADER_VERSION =
+            com.aprism.loader.fabric.FabricLoaderSupport.DEFAULT_VERSION;
 
     // GitHub@NDBlockConnect | BlockConnect@StarsailsClover
 
@@ -58,9 +63,14 @@ public final class ModDiscoverer {
      * @return true when Fabric Loader classes are loadable
      */
     public static boolean isFabricHostPresent() {
+        // Only probe real host-loader implementation classes. The public
+        // FabricLoader API surface is shipped as a shim by AprismRefract;
+        // treating that shim as a host loader falsely hides Fabric mods from
+        // Aprism when the extension is loaded alongside the core.
         for (String probe : new String[] {
                 "net.fabricmc.loader.impl.launch.knot.Knot",
-                "net.fabricmc.loader.api.FabricLoader"}) {
+                "net.fabricmc.loader.impl.FabricLoaderImpl",
+                "org.quiltmc.loader.impl.launch.knot.Knot"}) {
             try {
                 Class.forName(probe, false, ModDiscoverer.class.getClassLoader());
                 return true;

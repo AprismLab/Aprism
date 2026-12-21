@@ -43,22 +43,53 @@ import com.aprism.loader.testmods.FabricRecordingMod;
  */
 class RefractFabricAepE2ETest {
 
-    /** The Refract-built Fabric-Support .aep produced by the fabric branch. */
-    private static final Path REFRACT_AEP = Paths.get(
-            "..", "..", "AprismRefract", "build", "aprism",
-            "Fabric-Support-A[26.0,27.0)-Fa[0.16,0.17)-JE-26.2.aep");
-
-    private static final String FABRIC_MOD_CLASS = "com.aprism.loader.testmods.FabricRecordingMod";
-
-    @TempDir
-    Path gameRoot;
+    /**
+     * Resolves the Refract-built Fabric-Support .aep produced by whichever
+     * Fabric branch checkout is adjacent to this repo. The artifact name
+     * carries the manifest loaderRange and can change between lines, so the
+     * test matches by prefix/suffix instead of pinning one stale range.
+     *
+     * @return the newest matching MC 26.2 Fabric-Support .aep, or null when absent
+     */
+    static Path resolveRefractAep() {
+        for (String checkout : new String[] {"AprismRefract", "AprismRefract-fabric"}) {
+            Path dir = Paths.get("..", "..", checkout, "build", "aprism");
+            if (!Files.isDirectory(dir)) {
+                continue;
+            }
+            try (var stream = Files.list(dir)) {
+                Path found = stream
+                        .filter(Files::isRegularFile)
+                        .filter(p -> {
+                            String name = p.getFileName().toString();
+                            return name.startsWith("Fabric-Support-")
+                                    && name.endsWith("-JE-26.2.aep");
+                        })
+                        .sorted()
+                        .findFirst()
+                        .orElse(null);
+                if (found != null) {
+                    return found;
+                }
+            } catch (IOException e) {
+                // try next checkout
+            }
+        }
+        return null;
+    }
 
     /**
      * @return whether the Refract build artifact exists (enables the test)
      */
     static boolean refractAepPresent() {
-        return Files.isRegularFile(REFRACT_AEP);
+        return resolveRefractAep() != null;
     }
+
+    private static final String FABRIC_MOD_CLASS =
+            "com.aprism.loader.testmods.FabricRecordingMod";
+
+    @TempDir
+    Path gameRoot;
 
     @BeforeEach
     void setUp() {
@@ -76,7 +107,9 @@ class RefractFabricAepE2ETest {
         // Phase 1: install the Refract-built Fabric-Support.aep
         Path extDir = gameRoot.resolve("aprism-extensions");
         Files.createDirectories(extDir);
-        Files.copy(REFRACT_AEP, extDir.resolve("Fabric-Support.aep"),
+        Path aep = resolveRefractAep();
+        assertThat(aep).as("Refract Fabric-Support .aep").isNotNull();
+        Files.copy(aep, extDir.resolve("Fabric-Support.aep"),
                 StandardCopyOption.REPLACE_EXISTING);
 
         // Phase 2: a genuine Fabric-style mod in fabric-mods/
