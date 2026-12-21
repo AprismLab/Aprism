@@ -104,4 +104,64 @@ public interface ExtensionContext {
      *                                  implement the provider contract
      */
     void registerNativeBridgeProvider(Object provider);
+
+    /**
+     * @return the command registration surface, or a typed failure when the
+     *         hosting context predates service sharing (v26.10-Alpha.1)
+     */
+    default com.aprism.api.commands.CommandRegistration getCommandRegistration() {
+        throw new UnsupportedOperationException(
+                "getCommandRegistration not supported by this extension context");
+    }
+
+    /**
+     * @return the key-binding registry (v26.10-Alpha.1)
+     */
+    default com.aprism.api.keybinding.KeyBindingRegistry getKeyBindingRegistry() {
+        throw new UnsupportedOperationException(
+                "getKeyBindingRegistry not supported by this extension context");
+    }
+
+    /**
+     * @return the packet-channel registry (v26.10-Alpha.1)
+     */
+    default com.aprism.api.networking.NetworkRegistry getNetworkRegistry() {
+        throw new UnsupportedOperationException(
+                "getNetworkRegistry not supported by this extension context");
+    }
+
+    /**
+     * @return the resource-reload listener registry (v26.10-Alpha.1)
+     */
+    default com.aprism.api.resourcereload.ResourceReloadRegistry getResourceReloadRegistry() {
+        throw new UnsupportedOperationException(
+                "getResourceReloadRegistry not supported by this extension context");
+    }
+
+    /**
+     * @return the typed item content registry (v26.10-Alpha.1)
+     */
+    default com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.ItemContent>
+            getItemRegistry() {
+        throw new UnsupportedOperationException(
+                "getItemRegistry not supported by this extension context");
+    }
+
+    /**
+     * @return the typed block content registry (v26.10-Alpha.1)
+     */
+    default com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.BlockContent>
+            getBlockRegistry() {
+        throw new UnsupportedOperationException(
+                "getBlockRegistry not supported by this extension context");
+    }
+
+    /**
+     * @return the typed entity content registry (v26.10-Alpha.1)
+     */
+    default com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.EntityContent>
+            getEntityRegistry() {
+        throw new UnsupportedOperationException(
+                "getEntityRegistry not supported by this extension context");
+    }
 }

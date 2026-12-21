@@ -910,12 +910,7 @@ public final class AprismRuntime {
             Object instance = container.getInstance();
             if (instance instanceof IAprismExtension extension) {
                 try {
-                    ExtensionContext context = new ExtensionContextImpl(
-                            container, eventBus, registry,
-                            (loaderKey, folder) -> extensionLoader.addLoaderFolder(loaderKey, folder),
-                            assistant -> aiRegistry.register((com.aprism.api.ai.AiAssistant) assistant),
-                            provider -> renderingRegistry.register((com.aprism.api.rendering.RenderingProvider) provider),
-                            provider -> nativeBridgeRegistry.register((com.aprism.api.nativebridge.NativeBridgeProvider) provider));
+                    ExtensionContext context = createExtensionContext(container);
                     extension.onPostInitialize(context);
                 } catch (RuntimeException e) {
                     LOG.warning("Extension " + container.getExtensionId()
@@ -1105,12 +1100,7 @@ public final class AprismRuntime {
             container.setInstance(instance);
 
             if (instance instanceof IAprismExtension extension) {
-                ExtensionContext context = new ExtensionContextImpl(
-                        container, eventBus, registry,
-                        (loaderKey, folder) -> extensionLoader.addLoaderFolder(loaderKey, folder),
-                        assistant -> aiRegistry.register((com.aprism.api.ai.AiAssistant) assistant),
-                            provider -> renderingRegistry.register((com.aprism.api.rendering.RenderingProvider) provider),
-                            provider -> nativeBridgeRegistry.register((com.aprism.api.nativebridge.NativeBridgeProvider) provider));
+                ExtensionContext context = createExtensionContext(container);
                 extension.onInitialize(context);
             } else {
                 LOG.warning("Extension entrypoint " + m.entrypoint()
@@ -1869,6 +1859,27 @@ public final class AprismRuntime {
     }
 
     /**
+     * Builds an extension context wired to the live host services
+     * (v26.10-Alpha.1): command/key-binding registration windows, packet
+     * channels, resource-reload listeners and typed content registries.
+     *
+     * @param container the extension container
+     * @return the context visible to extension lifecycle hooks
+     */
+    private ExtensionContext createExtensionContext(LoadedExtensionContainer container) {
+        ExtensionHostServices services = new ExtensionHostServices(
+                commandRegistration, keyBindingRegistry, networkingRegistry,
+                resourceReloadRegistry, gameRegistries.items(),
+                gameRegistries.blocks(), gameRegistries.entities());
+        return new ExtensionContextImpl(container, eventBus, registry,
+                (loaderKey, folder) -> extensionLoader.addLoaderFolder(loaderKey, folder),
+                assistant -> aiRegistry.register((com.aprism.api.ai.AiAssistant) assistant),
+                provider -> renderingRegistry.register((com.aprism.api.rendering.RenderingProvider) provider),
+                provider -> nativeBridgeRegistry.register((com.aprism.api.nativebridge.NativeBridgeProvider) provider),
+                services);
+    }
+
+    /**
      * @return the event bus
      */
     public AprismEventBus getEventBus() {
@@ -2063,12 +2074,7 @@ public final class AprismRuntime {
             Object instance = container.getInstance();
             if (instance instanceof IAprismExtension extension) {
                 try {
-                    ExtensionContext context = new ExtensionContextImpl(
-                            container, eventBus, registry,
-                            (loaderKey, folder) -> extensionLoader.addLoaderFolder(loaderKey, folder),
-                            assistant -> aiRegistry.register((com.aprism.api.ai.AiAssistant) assistant),
-                            provider -> renderingRegistry.register((com.aprism.api.rendering.RenderingProvider) provider),
-                            provider -> nativeBridgeRegistry.register((com.aprism.api.nativebridge.NativeBridgeProvider) provider));
+                    ExtensionContext context = createExtensionContext(container);
                     extension.onShutdown(context);
                 } catch (RuntimeException e) {
                     LOG.warning("Extension " + container.getExtensionId()

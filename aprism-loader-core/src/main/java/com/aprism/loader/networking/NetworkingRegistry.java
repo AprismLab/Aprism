@@ -10,6 +10,7 @@ import java.util.logging.Logger;
 import com.aprism.api.networking.NetworkDirection;
 import com.aprism.api.networking.NetworkListener;
 import com.aprism.api.networking.NetworkPacket;
+import com.aprism.api.networking.NetworkRegistry;
 import com.aprism.api.networking.NetworkTransport;
 import com.aprism.api.networking.PacketChannel;
 
@@ -28,7 +29,7 @@ import com.aprism.api.networking.PacketChannel;
  *
  * @author BlockConnect@StarsailsClover
  */
-public final class NetworkingRegistry {
+public final class NetworkingRegistry implements NetworkRegistry {
 
     private static final Logger LOG = Logger.getLogger(NetworkingRegistry.class.getName());
 

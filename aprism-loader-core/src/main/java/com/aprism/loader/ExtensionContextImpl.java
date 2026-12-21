@@ -31,6 +31,7 @@ public final class ExtensionContextImpl implements ExtensionContext {
     private final Consumer<Object> aiAssistantRegistrar;
     private final Consumer<Object> renderingProviderRegistrar;
     private final Consumer<Object> nativeBridgeProviderRegistrar;
+    private final ExtensionHostServices hostServices;
 
     /**
      * @param extension            the owning extension container
@@ -104,6 +105,30 @@ public final class ExtensionContextImpl implements ExtensionContext {
             Consumer<Object> aiAssistantRegistrar,
             Consumer<Object> renderingProviderRegistrar,
             Consumer<Object> nativeBridgeProviderRegistrar) {
+        this(extension, eventBus, registry, loaderSupportRegistrar,
+                aiAssistantRegistrar, renderingProviderRegistrar,
+                nativeBridgeProviderRegistrar, null);
+    }
+
+    /**
+     * Full constructor including shared host services (v26.10-Alpha.1).
+     *
+     * @param extension                    the owning extension container
+     * @param eventBus                     the shared event bus
+     * @param registry                     the shared registry
+     * @param loaderSupportRegistrar       callback to register a loader-support folder
+     * @param aiAssistantRegistrar         callback to register an AI assistant
+     * @param renderingProviderRegistrar   callback to register a rendering provider
+     * @param nativeBridgeProviderRegistrar callback to register a native interop provider
+     * @param hostServices                 shared command/keybinding/network/reload/typed
+     *                                     registry services, or {@code null} for unavailable
+     */
+    public ExtensionContextImpl(ExtensionContainer extension, AprismEventBus eventBus,
+            AprismRegistry registry, BiConsumer<String, String> loaderSupportRegistrar,
+            Consumer<Object> aiAssistantRegistrar,
+            Consumer<Object> renderingProviderRegistrar,
+            Consumer<Object> nativeBridgeProviderRegistrar,
+            ExtensionHostServices hostServices) {
         this.extension = extension;
         this.eventBus = eventBus;
         this.registry = registry;
@@ -112,6 +137,7 @@ public final class ExtensionContextImpl implements ExtensionContext {
         this.aiAssistantRegistrar = aiAssistantRegistrar;
         this.renderingProviderRegistrar = renderingProviderRegistrar;
         this.nativeBridgeProviderRegistrar = nativeBridgeProviderRegistrar;
+        this.hostServices = hostServices;
     }
 
     @Override
@@ -182,6 +208,65 @@ public final class ExtensionContextImpl implements ExtensionContext {
                             + provider.getClass().getName());
         }
         nativeBridgeProviderRegistrar.accept(provider);
+    }
+
+    @Override
+    public com.aprism.api.commands.CommandRegistration getCommandRegistration() {
+        if (hostServices == null || hostServices.commands() == null) {
+            return ExtensionContext.super.getCommandRegistration();
+        }
+        return hostServices.commands();
+    }
+
+    @Override
+    public com.aprism.api.keybinding.KeyBindingRegistry getKeyBindingRegistry() {
+        if (hostServices == null || hostServices.keyBindings() == null) {
+            return ExtensionContext.super.getKeyBindingRegistry();
+        }
+        return hostServices.keyBindings();
+    }
+
+    @Override
+    public com.aprism.api.networking.NetworkRegistry getNetworkRegistry() {
+        if (hostServices == null || hostServices.networking() == null) {
+            return ExtensionContext.super.getNetworkRegistry();
+        }
+        return hostServices.networking();
+    }
+
+    @Override
+    public com.aprism.api.resourcereload.ResourceReloadRegistry getResourceReloadRegistry() {
+        if (hostServices == null || hostServices.resourceReload() == null) {
+            return ExtensionContext.super.getResourceReloadRegistry();
+        }
+        return hostServices.resourceReload();
+    }
+
+    @Override
+    public com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.ItemContent>
+            getItemRegistry() {
+        if (hostServices == null || hostServices.itemRegistry() == null) {
+            return ExtensionContext.super.getItemRegistry();
+        }
+        return hostServices.itemRegistry();
+    }
+
+    @Override
+    public com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.BlockContent>
+            getBlockRegistry() {
+        if (hostServices == null || hostServices.blockRegistry() == null) {
+            return ExtensionContext.super.getBlockRegistry();
+        }
+        return hostServices.blockRegistry();
+    }
+
+    @Override
+    public com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.EntityContent>
+            getEntityRegistry() {
+        if (hostServices == null || hostServices.entityRegistry() == null) {
+            return ExtensionContext.super.getEntityRegistry();
+        }
+        return hostServices.entityRegistry();
     }
 
     @Override
