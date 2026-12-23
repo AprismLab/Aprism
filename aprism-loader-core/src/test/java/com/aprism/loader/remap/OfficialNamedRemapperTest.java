@@ -32,6 +32,10 @@ class OfficialNamedRemapperTest {
             net.minecraft.world.level.block.state.BlockBehaviour -> djb:
                 java.lang.String getDescriptionId() -> c
                 int inheritedField -> f
+            net.minecraft.world.level.ItemLike -> dnv:
+                net.minecraft.world.item.Item asItem() -> x
+            net.minecraft.world.level.ItemProvider -> dnp:
+                int getId() -> y
             """;
 
     private OfficialNamedRemapper remapper() throws Exception {
@@ -113,5 +117,35 @@ class OfficialNamedRemapperTest {
                 "()Ljava/lang/String;"));
         assertEquals("inheritedField", r.mapFieldName(
                 "net/minecraft/world/level/block/Block", "inheritedField", "I"));
+    }
+
+    @Test
+    void resolvesInterfaceAndSuperinterfaceMethods() throws Exception {
+        Path f = tempDir.resolve("client.txt");
+        Files.writeString(f, CLIENT_TXT);
+        OfficialMappings mappings = OfficialMappings.load(f);
+        OfficialNamedRemapper r = new OfficialNamedRemapper(mappings,
+                new ClassSuperResolver() {
+                    @Override
+                    public String superName(String runtime) {
+                        return "djn".equals(runtime) ? "djb" : null;
+                    }
+
+                    @Override
+                    public java.util.List<String> interfaces(String runtime) {
+                        if ("djn".equals(runtime)) {
+                            return java.util.List.of("dnv");
+                        }
+                        if ("dnv".equals(runtime)) {
+                            return java.util.List.of("dnp");
+                        }
+                        return java.util.List.of();
+                    }
+                });
+
+        assertEquals("x", r.mapMethodName("net/minecraft/world/level/block/Block",
+                "asItem", "()Lnet/minecraft/world/item/Item;"));
+        assertEquals("y", r.mapMethodName("net/minecraft/world/level/block/Block",
+                "getId", "()I"));
     }
 }

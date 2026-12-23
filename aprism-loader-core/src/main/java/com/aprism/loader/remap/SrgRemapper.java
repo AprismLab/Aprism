@@ -1,7 +1,6 @@
 package com.aprism.loader.remap;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.List;
 
 import com.aprism.loader.contentbind.OfficialMappings;
 
@@ -13,15 +12,12 @@ import com.aprism.loader.contentbind.OfficialMappings;
  *
  * <p>Class names and descriptors come from {@link OfficialMappings}; member
  * names are resolved through {@link SrgMappings} after translating the owner
- * and descriptor to the obfuscated namespace. Superclass traversal uses the
- * same fail-closed hierarchy resolver as official named remapping, so an
- * inherited SRG member called through a subclass owner resolves only when the
- * runtime hierarchy is actually available. Interface hierarchies are not
- * traversed.
+ * and descriptor to the obfuscated namespace. Superclass and interface
+ * hierarchy traversal uses the same fail-closed resolver as official named
+ * remapping, so an inherited SRG member called through a subclass owner
+ * resolves only when the runtime hierarchy is actually available.
  */
 public final class SrgRemapper implements Remapper {
-
-    private static final int MAX_HIERARCHY_DEPTH = 64;
 
     private final OfficialMappings officialMappings;
     private final SrgMappings srgMappings;
@@ -71,25 +67,21 @@ public final class SrgRemapper implements Remapper {
             return name;
         }
         String obfDescriptor = officialMappings.runtimeDescriptor(descriptor);
-        Set<String> seen = new HashSet<>();
-        seen.add(current);
-        for (int depth = 0; depth < MAX_HIERARCHY_DEPTH; depth++) {
-            String mapped = srgMappings.runtimeMethodName(current, obfDescriptor,
-                    name);
+        String mapped = srgMappings.runtimeMethodName(current, obfDescriptor, name);
+        if (!mapped.equals(name)) {
+            return mapped;
+        }
+        List<String> ancestors;
+        try {
+            ancestors = superResolver.hierarchy(current);
+        } catch (RuntimeException failure) {
+            return name;
+        }
+        for (String ancestor : ancestors) {
+            mapped = srgMappings.runtimeMethodName(ancestor, obfDescriptor, name);
             if (!mapped.equals(name)) {
                 return mapped;
             }
-            String superRuntime;
-            try {
-                superRuntime = superResolver.superName(current);
-            } catch (RuntimeException failure) {
-                return name;
-            }
-            if (superRuntime == null || superRuntime.isEmpty()
-                    || !seen.add(superRuntime)) {
-                return name;
-            }
-            current = superRuntime;
         }
         return name;
     }
@@ -103,24 +95,21 @@ public final class SrgRemapper implements Remapper {
         if (current == null) {
             return name;
         }
-        Set<String> seen = new HashSet<>();
-        seen.add(current);
-        for (int depth = 0; depth < MAX_HIERARCHY_DEPTH; depth++) {
-            String mapped = srgMappings.runtimeFieldName(current, name);
+        String mapped = srgMappings.runtimeFieldName(current, name);
+        if (!mapped.equals(name)) {
+            return mapped;
+        }
+        List<String> ancestors;
+        try {
+            ancestors = superResolver.hierarchy(current);
+        } catch (RuntimeException failure) {
+            return name;
+        }
+        for (String ancestor : ancestors) {
+            mapped = srgMappings.runtimeFieldName(ancestor, name);
             if (!mapped.equals(name)) {
                 return mapped;
             }
-            String superRuntime;
-            try {
-                superRuntime = superResolver.superName(current);
-            } catch (RuntimeException failure) {
-                return name;
-            }
-            if (superRuntime == null || superRuntime.isEmpty()
-                    || !seen.add(superRuntime)) {
-                return name;
-            }
-            current = superRuntime;
         }
         return name;
     }

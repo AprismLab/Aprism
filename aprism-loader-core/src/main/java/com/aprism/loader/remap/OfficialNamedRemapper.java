@@ -1,9 +1,7 @@
 package com.aprism.loader.remap;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 import com.aprism.loader.contentbind.OfficialMappings;
 
@@ -14,16 +12,13 @@ import com.aprism.loader.contentbind.OfficialMappings;
  *
  * <p>Scope: class names, fields and methods declared on the referenced owner
  * are resolved first; when the member is not declared there, the remapper
- * walks the runtime superclass chain (through {@link ClassSuperResolver}) and
- * resolves a member declared on a superclass. Inheritance lookup is
- * class-superclass only (interfaces are not traversed), and unresolvable or
- * unmapped members pass through unchanged so this remapper can be composed
- * with the Intermediary remapper.
+ * walks the runtime superclass + interface hierarchy (through
+ * {@link ClassSuperResolver}) and resolves a member declared on an ancestor.
+ * Unresolvable or unmapped members pass through unchanged so this remapper can
+ * be composed with the Intermediary remapper.
  */
 //GitHub@AprismLab | AprismLab@StarsailsClover
 public final class OfficialNamedRemapper implements Remapper {
-
-    private static final int MAX_HIERARCHY_DEPTH = 64;
 
     private final OfficialMappings mappings;
     private final ClassSuperResolver superResolver;
@@ -105,36 +100,27 @@ public final class OfficialNamedRemapper implements Remapper {
     }
 
     /**
-     * Walks the runtime superclass chain of an official class. Returns an
-     * empty iterable when the owner is unmapped or the hierarchy cannot be
-     * resolved, which keeps unresolved references fail-closed.
+     * Walks the runtime superclass + interface hierarchy of an official class.
+     * Returns an empty iterable when the owner is unmapped or the hierarchy
+     * cannot be resolved, which keeps unresolved references fail-closed.
      */
     private Iterable<String> superOfficialChain(String officialOwner) {
         String runtimeOwner = mappings.runtimeName(officialOwner);
         if (runtimeOwner.equals(officialOwner)) {
             return List.of();
         }
+        List<String> hierarchy;
+        try {
+            hierarchy = superResolver.hierarchy(runtimeOwner.replace('.', '/'));
+        } catch (RuntimeException failure) {
+            return List.of();
+        }
         List<String> chain = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        String currentRuntime = runtimeOwner.replace('.', '/');
-        seen.add(currentRuntime);
-        for (int depth = 0; depth < MAX_HIERARCHY_DEPTH; depth++) {
-            String superRuntime;
-            try {
-                superRuntime = superResolver.superName(currentRuntime);
-            } catch (RuntimeException failure) {
-                return chain;
+        for (String runtimeAncestor : hierarchy) {
+            String superOfficial = mappings.officialNameOrNull(runtimeAncestor);
+            if (superOfficial != null) {
+                chain.add(superOfficial);
             }
-            if (superRuntime == null || superRuntime.isEmpty()
-                    || !seen.add(superRuntime)) {
-                return chain;
-            }
-            String superOfficial = mappings.officialNameOrNull(superRuntime);
-            if (superOfficial == null) {
-                return chain;
-            }
-            chain.add(superOfficial);
-            currentRuntime = superRuntime;
         }
         return chain;
     }

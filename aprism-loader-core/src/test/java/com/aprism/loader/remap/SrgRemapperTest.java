@@ -23,6 +23,8 @@ class SrgRemapperTest {
             net.minecraft.world.level.block.state.BlockBehaviour -> djb:
                 java.lang.String getDescriptionId() -> c
                 int inheritedField -> f
+            net.minecraft.world.level.ItemLike -> dnv:
+                net.minecraft.world.item.Item asItem() -> x
             """;
 
     private static final String TSRG = """
@@ -34,6 +36,8 @@ class SrgRemapperTest {
             djb net/minecraft/src/C_3_ 3
             \te ()Ljava/lang/String; m_7702_ 200
             \th f_123_ 300
+            dnv net/minecraft/src/C_4_ 4
+            \tx ()Lcwa; m_8888_ 888
             """;
 
     private SrgRemapper remapper(ClassSuperResolver resolver) throws Exception {
@@ -83,5 +87,23 @@ class SrgRemapperTest {
                 "()Ljava/lang/String;"));
         assertEquals("f_123_", r.mapFieldName(
                 "net/minecraft/world/level/block/Block", "f_123_", "I"));
+    }
+
+    @Test
+    void resolvesInheritedSrgMethodThroughInterfaceHierarchy() throws Exception {
+        SrgRemapper r = remapper(new ClassSuperResolver() {
+            @Override
+            public String superName(String runtime) {
+                return null;
+            }
+
+            @Override
+            public java.util.List<String> interfaces(String runtime) {
+                return "djn".equals(runtime)
+                        ? java.util.List.of("dnv") : java.util.List.of();
+            }
+        });
+        assertEquals("x", r.mapMethodName("net/minecraft/world/level/block/Block",
+                "m_8888_", "()Lnet/minecraft/world/item/Item;"));
     }
 }
