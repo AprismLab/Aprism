@@ -188,6 +188,10 @@ public final class AprismRuntime {
     /** Resolved version-line characteristics for the running Minecraft version. */
     private VersionLineEntry versionLineEntry;
     private BytecodeRemapper bytecodeRemapper;
+    /** Intermediary→runtime remapper, kept so official mappings can compose with it. */
+    private Remapper intermediaryRemapper;
+    /** Official named→runtime remapper parsed from client.txt. */
+    private Remapper officialNamedRemapper;
     /** Mojang official-to-runtime mappings for REMAPPED targets. */
     private OfficialMappings officialMappings;
     private Path gameRoot;
@@ -308,6 +312,8 @@ public final class AprismRuntime {
                     + ", mappings=" + versionLineEntry.mappingsSource() + ")");
         }
         this.bytecodeRemapper = null;
+        this.intermediaryRemapper = null;
+        this.officialNamedRemapper = null;
         this.classLoader.setBytecodeRemapper(null);
 
         // Bootstrap the SpongePowered Mixin environment so that @Mixin/@Inject
@@ -347,13 +353,39 @@ public final class AprismRuntime {
             return;
         }
         TinyMappings mappings = TinyMappings.parse(tinyV2File);
-        Remapper intermediaryToOfficial = TinyRemapper.intermediaryToOfficial(mappings);
-        this.bytecodeRemapper = BytecodeRemapper.of(intermediaryToOfficial);
-        this.classLoader.setBytecodeRemapper(this.bytecodeRemapper);
+        this.intermediaryRemapper = TinyRemapper.intermediaryToOfficial(mappings);
+        rebuildBytecodeRemapper();
         LOG.info("Loaded intermediary mappings from " + tinyV2File + ": "
                 + mappings.classCount() + " classes, "
                 + mappings.methodCount() + " methods, "
                 + mappings.fieldCount() + " fields");
+    }
+
+    /**
+     * Rebuilds the mod-class bytecode remapper from every mapping source
+     * available. Official named mappings are tried first so Forge/NeoForge
+     * bytecode compiled against Mojang named types resolves; Intermediary
+     * mappings remain the fallback for Fabric-style bytecode.
+     */
+    private void rebuildBytecodeRemapper() {
+        if (classLoader == null) {
+            return;
+        }
+        if (officialNamedRemapper == null && intermediaryRemapper == null) {
+            this.bytecodeRemapper = null;
+            classLoader.setBytecodeRemapper(null);
+            return;
+        }
+        Remapper combined;
+        if (officialNamedRemapper != null && intermediaryRemapper != null) {
+            combined = new com.aprism.loader.remap.FallbackRemapper(
+                    officialNamedRemapper, intermediaryRemapper);
+        } else {
+            combined = officialNamedRemapper != null
+                    ? officialNamedRemapper : intermediaryRemapper;
+        }
+        this.bytecodeRemapper = BytecodeRemapper.of(combined);
+        classLoader.setBytecodeRemapper(this.bytecodeRemapper);
     }
 
     /**
@@ -376,8 +408,12 @@ public final class AprismRuntime {
         if (officialMappings == null) {
             throw new IOException("Official mappings file not found: " + clientTxt);
         }
+        this.officialNamedRemapper = new com.aprism.loader.remap.OfficialNamedRemapper(
+                officialMappings);
+        rebuildBytecodeRemapper();
         LOG.info("Loaded official mappings from " + clientTxt + ": "
-                + officialMappings.size() + " classes");
+                + officialMappings.size() + " classes; official named bytecode"
+                + " remapping active");
         // v26.8-Alpha.9: translate the bootstrap gate probe into runtime
         // names so the deferral also works on obfuscated pre-26.1 profiles.
         GameBootstrapGate.setProbeNames(
@@ -2173,6 +2209,8 @@ public final class AprismRuntime {
         mcProfile = null;
         versionLineEntry = null;
         bytecodeRemapper = null;
+        intermediaryRemapper = null;
+        officialNamedRemapper = null;
         // v26.9-Alpha.8: remove live harness hooks so a reload cycle starts
         // from a clean hook registry.
         if (liveHarness != null) {

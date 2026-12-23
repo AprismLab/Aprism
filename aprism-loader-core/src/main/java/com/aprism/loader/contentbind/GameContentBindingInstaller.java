@@ -174,6 +174,16 @@ public final class GameContentBindingInstaller {
 
     private BindingResult bindItem(RegistryHandles handles, ItemContent content) {
         try {
+            Object live = gameRegistries.liveItem(content.id()).orElse(null);
+            if (live != null) {
+                if (!handles.itemClass.isInstance(live)) {
+                    LOG.warning("Offered live item '" + content.id().combined()
+                            + "' is not an instance of " + handles.itemClass.getName()
+                            + ": " + live.getClass().getName());
+                    return new BindingResult("item", content.id(), false, "ENTRY_FAILED");
+                }
+                return register(handles, "item", content.id(), live);
+            }
             Class<?> propertiesClass = handles.itemClass.getClassLoader()
                     .loadClass(rt(MC_ITEM_PROPERTIES));
             Object properties = propertiesClass.getConstructor().newInstance();
@@ -233,6 +243,16 @@ public final class GameContentBindingInstaller {
 
     private BindingResult bindBlock(RegistryHandles handles, BlockContent content) {
         try {
+            Object live = gameRegistries.liveBlock(content.id()).orElse(null);
+            if (live != null) {
+                if (!handles.blockClass.isInstance(live)) {
+                    LOG.warning("Offered live block '" + content.id().combined()
+                            + "' is not an instance of " + handles.blockClass.getName()
+                            + ": " + live.getClass().getName());
+                    return new BindingResult("block", content.id(), false, "ENTRY_FAILED");
+                }
+                return register(handles, "block", content.id(), live);
+            }
             Class<?> propertiesClass = handles.blockClass.getClassLoader()
                     .loadClass(rt(MC_BLOCK_PROPERTIES));
             Object properties = noArgInstance(propertiesClass);

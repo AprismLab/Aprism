@@ -101,8 +101,64 @@ class RemapPipelineTest {
         return cw.toByteArray();
     }
 
+    /**
+     * Generates a mod class compiled against Mojang official named Minecraft
+     * types: {@code new net.minecraft.world.item.Item()}, then
+     * {@code namedMethod()} and {@code namedField}. The synthetic client.txt
+     * maps those named references onto the real {@code com.game.Target}.
+     */
+    private static byte[] modClassWithNamedRefs() {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "com/mod/NamedRemapMod", null,
+                "java/lang/Object", new String[] { "com/aprism/api/IAprismMod" });
+        cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "methodResult", "I",
+                null, null).visitEnd();
+        cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "fieldResult", "I",
+                null, null).visitEnd();
+
+        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(1, 1);
+        init.visitEnd();
+
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "onInitialize",
+                "(Lcom/aprism/api/AprismContext;)V", null, null);
+        mv.visitCode();
+        mv.visitTypeInsn(Opcodes.NEW, "net/minecraft/world/item/Item");
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "net/minecraft/world/item/Item",
+                "<init>", "()V", false);
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "net/minecraft/world/item/Item",
+                "namedMethod", "()I", false);
+        mv.visitFieldInsn(Opcodes.PUTSTATIC, "com/mod/NamedRemapMod", "methodResult", "I");
+        mv.visitTypeInsn(Opcodes.NEW, "net/minecraft/world/item/Item");
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "net/minecraft/world/item/Item",
+                "<init>", "()V", false);
+        mv.visitFieldInsn(Opcodes.GETFIELD, "net/minecraft/world/item/Item",
+                "namedField", "I");
+        mv.visitFieldInsn(Opcodes.PUTSTATIC, "com/mod/NamedRemapMod", "fieldResult", "I");
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
     private static void writeTinyFile(Path file) throws Exception {
         Files.writeString(file, TINY, StandardCharsets.UTF_8);
+    }
+
+    private static void writeClientMappings(Path file) throws Exception {
+        Files.writeString(file, """
+                net.minecraft.world.item.Item -> com.game.Target:
+                    int namedMethod() -> officialMethod
+                    int namedField -> officialField
+                """, StandardCharsets.UTF_8);
     }
 
     private static void writeAje(Path ajeFile, String id, String modClassName,
@@ -158,6 +214,9 @@ class RemapPipelineTest {
         assertThat(AprismRuntime.instance().getMcProfile()).isEqualTo(McProfile.REMAPPED);
 
         AprismRuntime.instance().loadIntermediaryMappings(tinyFile);
+        Path clientTxt = gameRoot.resolve("client.txt");
+        writeClientMappings(clientTxt);
+        AprismRuntime.instance().loadOfficialMappings(clientTxt);
         assertThat(AprismRuntime.instance().getBytecodeRemapper())
                 .as("bytecode remapper installed for remapped profile")
                 .isNotNull();
@@ -178,6 +237,33 @@ class RemapPipelineTest {
                 .isEqualTo(42);
         assertThat(fieldResult)
                 .as("intermediary field_999 remapped to officialField and read")
+                .isEqualTo(42);
+    }
+
+    @Test
+    void officialNamedModRemapsWhenBothMappingSourcesAreLoaded() throws Exception {
+        Path tinyFile = gameRoot.resolve("mappings.tiny");
+        writeTinyFile(tinyFile);
+        Path clientTxt = gameRoot.resolve("client.txt");
+        writeClientMappings(clientTxt);
+        writeAje(gameRoot.resolve("mods").resolve("namedremapmod.aje"), "namedremapmod",
+                "com.mod.NamedRemapMod", modClassWithNamedRefs());
+
+        AprismRuntime.instance().initialize(null, "v26.0-Alpha.2", "JE", "1.21.4");
+        AprismRuntime.instance().loadIntermediaryMappings(tinyFile);
+        AprismRuntime.instance().loadOfficialMappings(clientTxt);
+        AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
+        assertThat(AprismRuntime.instance().getMod("namedremapmod")).isNotNull();
+
+        AprismRuntime.instance().invokeEntrypoints(AprismPhase.INIT);
+
+        Class<?> loaded = AprismRuntime.instance().getClassLoader()
+                .loadClass("com.mod.NamedRemapMod");
+        assertThat(loaded.getField("methodResult").getInt(null))
+                .as("official named method remapped to runtime name and invoked")
+                .isEqualTo(42);
+        assertThat(loaded.getField("fieldResult").getInt(null))
+                .as("official named field remapped to runtime name and read")
                 .isEqualTo(42);
     }
 
