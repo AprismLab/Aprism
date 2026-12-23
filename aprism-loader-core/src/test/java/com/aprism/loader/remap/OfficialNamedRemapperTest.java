@@ -28,6 +28,10 @@ class OfficialNamedRemapperTest {
             net.minecraft.core.Registry -> ke:
                 boolean containsKey(net.minecraft.resources.ResourceLocation) -> d
                 boolean containsKey(net.minecraft.resources.ResourceKey) -> e
+            net.minecraft.world.level.block.Block -> djn:
+            net.minecraft.world.level.block.state.BlockBehaviour -> djb:
+                java.lang.String getDescriptionId() -> c
+                int inheritedField -> f
             """;
 
     private OfficialNamedRemapper remapper() throws Exception {
@@ -75,7 +79,39 @@ class OfficialNamedRemapperTest {
                 "net/minecraft/world/item/Item", "toString", "()Ljava/lang/String;"));
         assertEquals("UNKNOWN", r.mapFieldName(
                 "net/minecraft/world/item/Item", "UNKNOWN", "I"));
-        assertEquals("net/minecraft/world/level/block/Block",
-                r.mapClassName("net/minecraft/world/level/block/Block"));
+        assertEquals("net/minecraft/world/item/Unknown",
+                r.mapClassName("net/minecraft/world/item/Unknown"));
+    }
+
+    @Test
+    void resolvesInheritedMembersThroughRuntimeSuperclassChain() throws Exception {
+        Path f = tempDir.resolve("client.txt");
+        Files.writeString(f, CLIENT_TXT);
+        OfficialMappings mappings = OfficialMappings.load(f);
+        OfficialNamedRemapper r = new OfficialNamedRemapper(mappings, runtime -> {
+            if ("djn".equals(runtime)) {
+                return "djb";
+            }
+            return null;
+        });
+
+        assertEquals("c", r.mapMethodName("net/minecraft/world/level/block/Block",
+                "getDescriptionId", "()Ljava/lang/String;"));
+        assertEquals("f", r.mapFieldName("net/minecraft/world/level/block/Block",
+                "inheritedField", "I"));
+    }
+
+    @Test
+    void leavesInheritedMembersUnchangedWhenHierarchyIsUnknown() throws Exception {
+        Path f = tempDir.resolve("client.txt");
+        Files.writeString(f, CLIENT_TXT);
+        OfficialNamedRemapper r = new OfficialNamedRemapper(
+                OfficialMappings.load(f), ClassSuperResolver.none());
+
+        assertEquals("getDescriptionId", r.mapMethodName(
+                "net/minecraft/world/level/block/Block", "getDescriptionId",
+                "()Ljava/lang/String;"));
+        assertEquals("inheritedField", r.mapFieldName(
+                "net/minecraft/world/level/block/Block", "inheritedField", "I"));
     }
 }

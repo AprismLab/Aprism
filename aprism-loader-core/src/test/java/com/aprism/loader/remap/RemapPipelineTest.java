@@ -149,6 +149,48 @@ class RemapPipelineTest {
         return cw.toByteArray();
     }
 
+    private static byte[] modClassWithSrgRefs() {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, "com/mod/SrgRemapMod", null,
+                "java/lang/Object", new String[] { "com/aprism/api/IAprismMod" });
+        cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "methodResult", "I",
+                null, null).visitEnd();
+        cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "fieldResult", "I",
+                null, null).visitEnd();
+
+        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(1, 1);
+        init.visitEnd();
+
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "onInitialize",
+                "(Lcom/aprism/api/AprismContext;)V", null, null);
+        mv.visitCode();
+        mv.visitTypeInsn(Opcodes.NEW, "net/minecraft/world/item/Item");
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "net/minecraft/world/item/Item",
+                "<init>", "()V", false);
+        mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "net/minecraft/world/item/Item",
+                "m_999_", "()I", false);
+        mv.visitFieldInsn(Opcodes.PUTSTATIC, "com/mod/SrgRemapMod", "methodResult", "I");
+        mv.visitTypeInsn(Opcodes.NEW, "net/minecraft/world/item/Item");
+        mv.visitInsn(Opcodes.DUP);
+        mv.visitMethodInsn(Opcodes.INVOKESPECIAL, "net/minecraft/world/item/Item",
+                "<init>", "()V", false);
+        mv.visitFieldInsn(Opcodes.GETFIELD, "net/minecraft/world/item/Item",
+                "f_999_", "I");
+        mv.visitFieldInsn(Opcodes.PUTSTATIC, "com/mod/SrgRemapMod", "fieldResult", "I");
+        mv.visitInsn(Opcodes.RETURN);
+        mv.visitMaxs(0, 0);
+        mv.visitEnd();
+
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
     private static void writeTinyFile(Path file) throws Exception {
         Files.writeString(file, TINY, StandardCharsets.UTF_8);
     }
@@ -264,6 +306,44 @@ class RemapPipelineTest {
                 .isEqualTo(42);
         assertThat(loaded.getField("fieldResult").getInt(null))
                 .as("official named field remapped to runtime name and read")
+                .isEqualTo(42);
+    }
+
+    private static void writeSrgMappings(Path file) throws Exception {
+        Files.writeString(file, """
+                tsrg2 obf srg id
+                com/game/Target net/minecraft/src/C_1_ 1
+                \tofficialMethod ()I m_999_ 999
+                \tofficialField f_999_ 999
+                """, StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void officialNamedSrgModRemapsWithSrgMappings() throws Exception {
+        Path clientTxt = gameRoot.resolve("client.txt");
+        writeClientMappings(clientTxt);
+        Path srgFile = gameRoot.resolve("joined.tsrg");
+        writeSrgMappings(srgFile);
+        writeAje(gameRoot.resolve("mods").resolve("srgremapmod.aje"), "srgremapmod",
+                "com.mod.SrgRemapMod", modClassWithSrgRefs());
+
+        AprismRuntime.instance().initialize(null, "v26.0-Alpha.2", "JE", "1.20.1");
+        AprismRuntime.instance().loadOfficialMappings(clientTxt);
+        AprismRuntime.instance().loadSrgMappings(srgFile);
+        assertThat(AprismRuntime.instance().getBytecodeRemapper())
+                .as("SRG bytecode remapper installed")
+                .isNotNull();
+
+        AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
+        AprismRuntime.instance().invokeEntrypoints(AprismPhase.INIT);
+
+        Class<?> loaded = AprismRuntime.instance().getClassLoader()
+                .loadClass("com.mod.SrgRemapMod");
+        assertThat(loaded.getField("methodResult").getInt(null))
+                .as("named class + SRG method remapped and invoked")
+                .isEqualTo(42);
+        assertThat(loaded.getField("fieldResult").getInt(null))
+                .as("named class + SRG field remapped and read")
                 .isEqualTo(42);
     }
 

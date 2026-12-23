@@ -391,11 +391,25 @@ public final class GameContentBindingInstaller {
             ResourceKey key, IdentifierFactory ids, Object identifier) {
         //GitHub@NDBlockConnect | BlockConnect@StarsailsClover
         try {
-            Method getValue = handles.registryClass().getMethod(
-                    rtMethodName(handles, "net.minecraft.core.Registry",
-                            "getValue",
-                            new String[] {"net.minecraft.resources.ResourceLocation"}),
-                    ids.type());
+            // 1.21.x exposes Registry.getValue(ResourceLocation); 1.20.1
+            // exposes Registry.get(ResourceLocation). Try both fail-closed.
+            Method getValue = null;
+            for (String accessor : new String[] {"getValue", "get"}) {
+                try {
+                    getValue = handles.registryClass().getMethod(
+                            rtMethodName(handles, "net.minecraft.core.Registry",
+                                    accessor,
+                                    new String[] {"net.minecraft.resources.ResourceLocation"}),
+                            ids.type());
+                    break;
+                } catch (NoSuchMethodException ignored) {
+                    // try next registry accessor
+                }
+            }
+            if (getValue == null) {
+                throw new NoSuchMethodException(
+                        "no registry value accessor on " + handles.registryClass());
+            }
             getValue.setAccessible(true);
             Object registered = getValue.invoke(handles.registryFor(kind),
                     identifier);

@@ -28,6 +28,7 @@ import com.aprism.api.ModContainer;
 import com.aprism.loader.remap.BytecodeRemapper;
 import com.aprism.loader.remap.McProfile;
 import com.aprism.loader.remap.Remapper;
+import com.aprism.loader.remap.SrgMappings;
 import com.aprism.loader.remap.TinyMappings;
 import com.aprism.loader.remap.TinyRemapper;
 import com.aprism.loader.remap.VersionLineEntry;
@@ -192,6 +193,10 @@ public final class AprismRuntime {
     private Remapper intermediaryRemapper;
     /** Official named→runtime remapper parsed from client.txt. */
     private Remapper officialNamedRemapper;
+    /** SRG member mappings parsed from a TSRG v2 obf→srg file. */
+    private SrgMappings srgMappings;
+    /** Named-class + SRG-member→runtime remapper for Forge 1.20.1 style bytecode. */
+    private Remapper srgRemapper;
     /** Mojang official-to-runtime mappings for REMAPPED targets. */
     private OfficialMappings officialMappings;
     private Path gameRoot;
@@ -314,6 +319,8 @@ public final class AprismRuntime {
         this.bytecodeRemapper = null;
         this.intermediaryRemapper = null;
         this.officialNamedRemapper = null;
+        this.srgMappings = null;
+        this.srgRemapper = null;
         this.classLoader.setBytecodeRemapper(null);
 
         // Bootstrap the SpongePowered Mixin environment so that @Mixin/@Inject
@@ -371,19 +378,25 @@ public final class AprismRuntime {
         if (classLoader == null) {
             return;
         }
-        if (officialNamedRemapper == null && intermediaryRemapper == null) {
+        java.util.List<Remapper> remappers = new ArrayList<>();
+        if (officialNamedRemapper != null) {
+            remappers.add(officialNamedRemapper);
+        }
+        if (srgRemapper != null) {
+            remappers.add(srgRemapper);
+        }
+        if (intermediaryRemapper != null) {
+            remappers.add(intermediaryRemapper);
+        }
+        if (remappers.isEmpty()) {
             this.bytecodeRemapper = null;
             classLoader.setBytecodeRemapper(null);
             return;
         }
-        Remapper combined;
-        if (officialNamedRemapper != null && intermediaryRemapper != null) {
-            combined = new com.aprism.loader.remap.FallbackRemapper(
-                    officialNamedRemapper, intermediaryRemapper);
-        } else {
-            combined = officialNamedRemapper != null
-                    ? officialNamedRemapper : intermediaryRemapper;
-        }
+        Remapper combined = remappers.size() == 1
+                ? remappers.get(0)
+                : new com.aprism.loader.remap.FallbackRemapper(
+                        remappers.toArray(Remapper[]::new));
         this.bytecodeRemapper = BytecodeRemapper.of(combined);
         classLoader.setBytecodeRemapper(this.bytecodeRemapper);
     }
@@ -409,7 +422,11 @@ public final class AprismRuntime {
             throw new IOException("Official mappings file not found: " + clientTxt);
         }
         this.officialNamedRemapper = new com.aprism.loader.remap.OfficialNamedRemapper(
-                officialMappings);
+                officialMappings, hierarchyResolver());
+        if (srgMappings != null) {
+            this.srgRemapper = new com.aprism.loader.remap.SrgRemapper(
+                    officialMappings, srgMappings, hierarchyResolver());
+        }
         rebuildBytecodeRemapper();
         LOG.info("Loaded official mappings from " + clientTxt + ": "
                 + officialMappings.size() + " classes; official named bytecode"
@@ -425,6 +442,42 @@ public final class AprismRuntime {
                 + GameBootstrapGate.probeClassName());
     }
     //GitHub@NDBlockConnect | BlockConnect@StarsailsClover
+
+    /**
+     * Loads a TSRG v2 {@code obf -> srg} mapping file and installs an
+     * SRG-member remapper for official Forge bytecode that uses named classes
+     * and SRG field/method names (for example Forge 47 / Minecraft 1.20.1).
+     * Official Mojang mappings must already be loaded so class names and
+     * descriptors can be translated to the obfuscated namespace.
+     *
+     * @param tsrgFile TSRG v2 mapping file
+     * @throws IOException if the file cannot be read or official mappings are not loaded
+     */
+    public void loadSrgMappings(Path tsrgFile) throws IOException {
+        ensureInitialized();
+        if (mcProfile != McProfile.REMAPPED) {
+            LOG.info("Profile is NO_REMAP for Minecraft " + mcVersion
+                    + "; SRG mappings ignored");
+            return;
+        }
+        if (officialMappings == null) {
+            throw new IOException("Official mappings must be loaded before SRG mappings");
+        }
+        SrgMappings parsed = SrgMappings.load(tsrgFile);
+        this.srgMappings = parsed;
+        this.srgRemapper = new com.aprism.loader.remap.SrgRemapper(
+                officialMappings, parsed, hierarchyResolver());
+        rebuildBytecodeRemapper();
+        LOG.info("Loaded SRG mappings from " + tsrgFile + ": "
+                + parsed.classCount() + " classes, " + parsed.methodCount()
+                + " methods, " + parsed.fieldCount() + " fields; SRG bytecode"
+                + " remapping active");
+    }
+
+    private com.aprism.loader.remap.ClassSuperResolver hierarchyResolver() {
+        ClassLoader parent = classLoader != null ? classLoader.getParent() : null;
+        return com.aprism.loader.remap.ClassSuperResolver.fromClassLoaders(parent);
+    }
 
     private final com.aprism.loader.livectx.LiveContextTracker liveContextTracker =
             new com.aprism.loader.livectx.LiveContextTracker();
@@ -2211,6 +2264,8 @@ public final class AprismRuntime {
         bytecodeRemapper = null;
         intermediaryRemapper = null;
         officialNamedRemapper = null;
+        srgMappings = null;
+        srgRemapper = null;
         // v26.9-Alpha.8: remove live harness hooks so a reload cycle starts
         // from a clean hook registry.
         if (liveHarness != null) {

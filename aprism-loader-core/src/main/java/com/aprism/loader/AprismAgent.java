@@ -121,6 +121,10 @@ public final class AprismAgent {
             if (officialMappingsArg != null && !officialMappingsArg.isBlank()) {
                 runtime.loadOfficialMappings(Path.of(officialMappingsArg));
             }
+            String srgMappingsArg = kv.get("srgMappings");
+            if (srgMappingsArg != null && !srgMappingsArg.isBlank()) {
+                runtime.loadSrgMappings(Path.of(srgMappingsArg));
+            }
             // v26.9-Alpha.8: with mappings loaded, request the live harness
             // hook registration NOW, at premain, before any game class loads.
             // Only strings are registered (no game class is touched, so the

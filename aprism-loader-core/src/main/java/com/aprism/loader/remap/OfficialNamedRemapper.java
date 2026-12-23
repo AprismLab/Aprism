@@ -1,7 +1,9 @@
 package com.aprism.loader.remap;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import com.aprism.loader.contentbind.OfficialMappings;
 
@@ -10,21 +12,34 @@ import com.aprism.loader.contentbind.OfficialMappings;
  * NeoForge mod bytecode) to the obfuscated runtime names of a pre-26.1 game
  * jar. Backed by {@link OfficialMappings} parsed from a Mojang client.txt.
  *
- * <p>Scope is intentionally narrow: class names, fields declared on the
- * referenced owner, and methods declared on the referenced owner resolved by
- * exact parameter descriptor. Unmapped or inherited members pass through
- * unchanged so this remapper can be composed with the Intermediary remapper.
+ * <p>Scope: class names, fields and methods declared on the referenced owner
+ * are resolved first; when the member is not declared there, the remapper
+ * walks the runtime superclass chain (through {@link ClassSuperResolver}) and
+ * resolves a member declared on a superclass. Inheritance lookup is
+ * class-superclass only (interfaces are not traversed), and unresolvable or
+ * unmapped members pass through unchanged so this remapper can be composed
+ * with the Intermediary remapper.
  */
 //GitHub@AprismLab | AprismLab@StarsailsClover
 public final class OfficialNamedRemapper implements Remapper {
 
+    private static final int MAX_HIERARCHY_DEPTH = 64;
+
     private final OfficialMappings mappings;
+    private final ClassSuperResolver superResolver;
 
     public OfficialNamedRemapper(OfficialMappings mappings) {
+        this(mappings, ClassSuperResolver.fromClassLoaders());
+    }
+
+    public OfficialNamedRemapper(OfficialMappings mappings,
+            ClassSuperResolver superResolver) {
         if (mappings == null) {
             throw new IllegalArgumentException("mappings required");
         }
         this.mappings = mappings;
+        this.superResolver = superResolver != null
+                ? superResolver : ClassSuperResolver.none();
     }
 
     @Override
@@ -48,7 +63,11 @@ public final class OfficialNamedRemapper implements Remapper {
         }
         String officialOwner = owner.replace('/', '.');
         String[] params = parameterTypes(descriptor);
-        return mappings.runtimeMethodName(officialOwner, name, params);
+        String mapped = mappings.runtimeMethodName(officialOwner, name, params);
+        if (!mapped.equals(name)) {
+            return mapped;
+        }
+        return inheritedMethodName(officialOwner, name, params);
     }
 
     @Override
@@ -57,7 +76,67 @@ public final class OfficialNamedRemapper implements Remapper {
             return name;
         }
         String officialOwner = owner.replace('/', '.');
-        return mappings.runtimeFieldName(officialOwner, name);
+        String mapped = mappings.runtimeFieldName(officialOwner, name);
+        if (!mapped.equals(name)) {
+            return mapped;
+        }
+        return inheritedFieldName(officialOwner, name);
+    }
+
+    private String inheritedMethodName(String officialOwner, String name,
+            String[] params) {
+        for (String superOfficial : superOfficialChain(officialOwner)) {
+            String mapped = mappings.runtimeMethodName(superOfficial, name, params);
+            if (!mapped.equals(name)) {
+                return mapped;
+            }
+        }
+        return name;
+    }
+
+    private String inheritedFieldName(String officialOwner, String name) {
+        for (String superOfficial : superOfficialChain(officialOwner)) {
+            String mapped = mappings.runtimeFieldName(superOfficial, name);
+            if (!mapped.equals(name)) {
+                return mapped;
+            }
+        }
+        return name;
+    }
+
+    /**
+     * Walks the runtime superclass chain of an official class. Returns an
+     * empty iterable when the owner is unmapped or the hierarchy cannot be
+     * resolved, which keeps unresolved references fail-closed.
+     */
+    private Iterable<String> superOfficialChain(String officialOwner) {
+        String runtimeOwner = mappings.runtimeName(officialOwner);
+        if (runtimeOwner.equals(officialOwner)) {
+            return List.of();
+        }
+        List<String> chain = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        String currentRuntime = runtimeOwner.replace('.', '/');
+        seen.add(currentRuntime);
+        for (int depth = 0; depth < MAX_HIERARCHY_DEPTH; depth++) {
+            String superRuntime;
+            try {
+                superRuntime = superResolver.superName(currentRuntime);
+            } catch (RuntimeException failure) {
+                return chain;
+            }
+            if (superRuntime == null || superRuntime.isEmpty()
+                    || !seen.add(superRuntime)) {
+                return chain;
+            }
+            String superOfficial = mappings.officialNameOrNull(superRuntime);
+            if (superOfficial == null) {
+                return chain;
+            }
+            chain.add(superOfficial);
+            currentRuntime = superRuntime;
+        }
+        return chain;
     }
 
     @Override

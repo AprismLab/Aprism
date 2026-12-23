@@ -30,16 +30,19 @@ public final class OfficialMappings {
     private static final Logger LOG = Logger.getLogger("aprism.contentbind");
 
     private final Map<String, String> officialToRuntime;
+    private final Map<String, String> runtimeToOfficial;
     private final Map<String, Map<String, String>> fieldsByOfficialClass;
     private final Map<String, Map<String, String>> methodsByOfficialClass;
     /** v26.8-Alpha.9: class -> "name(paramTypes)" -> runtime (overload-exact). */
     private final Map<String, Map<String, String>> methodsBySig;
 
     private OfficialMappings(Map<String, String> officialToRuntime,
+            Map<String, String> runtimeToOfficial,
             Map<String, Map<String, String>> fieldsByOfficialClass,
             Map<String, Map<String, String>> methodsByOfficialClass,
             Map<String, Map<String, String>> methodsBySig) {
         this.officialToRuntime = officialToRuntime;
+        this.runtimeToOfficial = runtimeToOfficial;
         this.fieldsByOfficialClass = fieldsByOfficialClass;
         this.methodsByOfficialClass = methodsByOfficialClass;
         this.methodsBySig = methodsBySig;
@@ -57,6 +60,7 @@ public final class OfficialMappings {
             return null;
         }
         Map<String, String> classes = new HashMap<>(30_000);
+        Map<String, String> reverseClasses = new HashMap<>(30_000);
         Map<String, Map<String, String>> fields = new HashMap<>();
         Map<String, Map<String, String>> methods = new HashMap<>();
         Map<String, Map<String, String>> methodsBySig = new HashMap<>();
@@ -94,6 +98,7 @@ public final class OfficialMappings {
                 }
                 // Keep the LAST occurrence (inner-class lines may repeat).
                 classes.put(officialPart, obfPart);
+                reverseClasses.put(obfPart, officialPart);
                 lastOfficialClass = officialPart;
             }
         }
@@ -101,7 +106,8 @@ public final class OfficialMappings {
         LOG.info("OfficialMappings loaded: " + size + " classes, "
                 + fields.values().stream().mapToInt(Map::size).sum()
                 + " fields");
-        return new OfficialMappings(classes, fields, methods, methodsBySig);
+        return new OfficialMappings(classes, reverseClasses, fields, methods,
+                methodsBySig);
     }
 
     /**
@@ -250,6 +256,27 @@ public final class OfficialMappings {
      */
     public String runtimeName(String officialName) {
         return officialToRuntime.getOrDefault(officialName, officialName);
+    }
+
+    /**
+     * Resolves a runtime (obfuscated) class name back to its official Mojang
+     * name. Returns the input unchanged when the class is not in the mapping
+     * (for example a library class or a mod class).
+     *
+     * @param runtimeName e.g. {@code cwm}
+     * @return the official name, or {@code runtimeName} when unmapped
+     */
+    public String officialName(String runtimeName) {
+        return runtimeToOfficial.getOrDefault(runtimeName, runtimeName);
+    }
+
+    /**
+     * @param runtimeName runtime (obfuscated) class name
+     * @return the official name, or {@code null} when the runtime class is
+     *         not present in the mapping
+     */
+    public String officialNameOrNull(String runtimeName) {
+        return runtimeToOfficial.get(runtimeName);
     }
 
     /**
