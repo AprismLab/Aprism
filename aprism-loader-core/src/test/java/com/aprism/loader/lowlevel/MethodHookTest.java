@@ -29,8 +29,30 @@ class MethodHookTest {
             return 42;
         }
 
+        public int ordered() {
+            Probe.mark("body");
+            return 42;
+        }
+
         public abstract static class AbstractTarget {
             public abstract void abstractMethod();
+        }
+    }
+
+    /** Shared parent-loaded probe so the child-loaded Target can record order. */
+    public static final class Probe {
+        private static final List<String> EVENTS = new ArrayList<>();
+
+        public static void mark(String event) {
+            EVENTS.add(event);
+        }
+
+        public static void reset() {
+            EVENTS.clear();
+        }
+
+        public static List<String> events() {
+            return List.copyOf(EVENTS);
         }
     }
 
@@ -39,6 +61,7 @@ class MethodHookTest {
     @AfterEach
     void tearDown() {
         MethodHookRegistry.clear();
+        Probe.reset();
     }
 
     @Test
@@ -154,6 +177,40 @@ class MethodHookTest {
 
         assertThat(result).isEqualTo(42);
         assertThat(fired).containsExactly("compute");
+    }
+
+    @Test
+    void exitHookRunsAfterMethodBody() throws Exception {
+        Probe.reset();
+        MethodHookRegistry.register(TARGET, "ordered", "()I", () -> Probe.mark("entry"));
+        MethodHookRegistry.registerExit(TARGET, "ordered", "()I", () -> Probe.mark("exit"));
+
+        AprismClassTransformer transformer = new AprismClassTransformer();
+        byte[] hooked = transformer.transform(
+                getClass().getClassLoader(), TARGET, null, null, readClassBytes(TARGET));
+        assertThat(hooked).isNotNull();
+
+        ClassLoader child = new SingleClassLoader(
+                TARGET.replace('/', '.'), hooked, getClass().getClassLoader());
+        Class<?> loaded = child.loadClass(TARGET.replace('/', '.'));
+        Object instance = loaded.getDeclaredConstructor().newInstance();
+        int result = (int) loaded.getMethod("ordered").invoke(instance);
+
+        assertThat(result).isEqualTo(42);
+        assertThat(Probe.events()).containsExactly("entry", "body", "exit");
+    }
+
+    @Test
+    void exitHookRegistrationAndClear() {
+        assertThat(MethodHookRegistry.hasExitHook(TARGET, "compute", "()I")).isFalse();
+        assertThat(MethodHookRegistry.hasAnyHookForClass(TARGET)).isFalse();
+        MethodHookRegistry.registerExit(TARGET, "compute", "()I", () -> { });
+        assertThat(MethodHookRegistry.hasExitHook(TARGET, "compute", "()I")).isTrue();
+        assertThat(MethodHookRegistry.hasHook(TARGET, "compute", "()I")).isFalse();
+        assertThat(MethodHookRegistry.hasAnyHookForClass(TARGET)).isTrue();
+
+        MethodHookRegistry.clear();
+        assertThat(MethodHookRegistry.hasExitHook(TARGET, "compute", "()I")).isFalse();
     }
 
     @Test

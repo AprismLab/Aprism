@@ -9,7 +9,7 @@
     "main": ["com.example.ExampleMod"]
   },
   "mixins": [],
-  "depends": {"aprism": ">=26.10-Alpha.5"},
+  "depends": {"aprism": ">=26.10-Alpha.6"},
   "platforms": {},
   "accessWidener": null,
   "provides": [],

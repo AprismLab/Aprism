@@ -55,36 +55,61 @@ public final class MethodHookTransformer extends ClassVisitor {
                 || "<clinit>".equals(name)) {
             return mv;
         }
-        if (!MethodHookRegistry.hasHook(className, name, descriptor)) {
+        boolean entry = MethodHookRegistry.hasHook(className, name, descriptor);
+        boolean exit = MethodHookRegistry.hasExitHook(className, name, descriptor);
+        if (!entry && !exit) {
             return mv;
         }
-        return new HookInjectionVisitor(api, mv, className, name, descriptor);
+        return new HookInjectionVisitor(api, mv, className, name, descriptor,
+                entry, exit);
     }
 
     /**
-     * Prepends the {@code MethodHookRegistry.fire(key)} call to a method body.
+     * Prepends the {@code MethodHookRegistry.fire(key)} call to a method body
+     * and, for exit hooks, inserts {@code MethodHookRegistry.fireExit(key)}
+     * immediately before every normal return instruction.
      */
     private static final class HookInjectionVisitor extends MethodVisitor {
 
         private final String hookKey;
-        private boolean injected;
+        private final boolean injectEntry;
+        private final boolean injectExit;
+        private boolean entryInjected;
 
         HookInjectionVisitor(int api, MethodVisitor mv, String className, String methodName,
-                String descriptor) {
+                String descriptor, boolean injectEntry, boolean injectExit) {
             super(api, mv);
             this.hookKey = MethodHookRegistry.hookKey(className, methodName, descriptor);
+            this.injectEntry = injectEntry;
+            this.injectExit = injectExit;
         }
 
         @Override
         public void visitCode() {
             super.visitCode();
-            if (!injected) {
-                injected = true;
-                super.visitLdcInsn(hookKey);
-                super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                        "com/aprism/loader/lowlevel/MethodHookRegistry",
-                        "fire", "(Ljava/lang/String;)V", false);
+            if (injectEntry && !entryInjected) {
+                entryInjected = true;
+                emitFire("fire");
             }
+        }
+
+        @Override
+        public void visitInsn(int opcode) {
+            if (injectExit && isNormalReturn(opcode)) {
+                emitFire("fireExit");
+            }
+            super.visitInsn(opcode);
+        }
+
+        private static boolean isNormalReturn(int opcode) {
+            return opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN;
+        }
+
+        private void emitFire(String methodName) {
+            super.visitLdcInsn(hookKey);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    "com/aprism/loader/lowlevel/MethodHookRegistry",
+                    methodName, "(Ljava/lang/String;)V", false);
         }
     }
 }

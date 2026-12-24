@@ -138,4 +138,30 @@ class OfficialMappingsTest {
                 "net.minecraft.core.Unknown", "containsKey",
                 new String[] {"int"}));
     }
+
+    @Test
+    void parsesSpacedMultiArgumentSignaturesAndResolvesByDescriptor()
+            throws Exception {
+        Path f = tempDir.resolve("client.txt");
+        Files.writeString(f, """
+                net.minecraft.client.Minecraft -> cwm:
+                    void disconnect(net.minecraft.client.gui.screens.Screen, boolean) -> z
+                    void disconnect(net.minecraft.client.gui.screens.Screen, boolean, boolean) -> c
+                    void apply(int[], java.lang.String) -> q
+                """);
+        OfficialMappings m = OfficialMappings.load(f);
+
+        assertEquals("c", m.runtimeMethodName(
+                "net.minecraft.client.Minecraft", "disconnect",
+                "(Lnet/minecraft/client/gui/screens/Screen;ZZ)V"));
+        assertEquals("z", m.runtimeMethodName(
+                "net.minecraft.client.Minecraft", "disconnect",
+                "(Lnet/minecraft/client/gui/screens/Screen;Z)V"));
+        assertEquals("q", m.runtimeMethodName(
+                "net.minecraft.client.Minecraft", "apply",
+                "([ILjava/lang/String;)V"));
+        // Unknown descriptor shape falls back to the name-only table.
+        assertEquals("c", m.runtimeMethodName(
+                "net.minecraft.client.Minecraft", "disconnect", "not-a-descriptor"));
+    }
 }

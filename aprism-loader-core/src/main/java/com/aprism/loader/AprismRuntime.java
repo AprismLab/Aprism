@@ -38,11 +38,13 @@ import com.aprism.loader.bedrock.BedrockInjectionCoordinator;
 import com.aprism.loader.loaderext.LoaderEntrypointHandler;
 import com.aprism.loader.gameevent.GameEventDispatcher;
 import com.aprism.loader.gameevent.GameEventHookInstaller;
+import com.aprism.loader.gameevent.GameEventWiring;
 import com.aprism.api.commands.CommandRegistration;
 import com.aprism.api.imc.InterModComms;
 import com.aprism.api.keybinding.KeyBindingRegistry;
 import com.aprism.api.resourcereload.ResourceReloadRegistry;
 import com.aprism.api.scheduler.TickScheduler;
+import com.aprism.api.scheduler.TickSide;
 import com.aprism.loader.ai.AiRegistry;
 import com.aprism.loader.commands.CommandRegistrationImpl;
 import com.aprism.loader.commands.CommandBindingInstaller;
@@ -181,6 +183,10 @@ public final class AprismRuntime {
             new java.util.concurrent.atomic.AtomicBoolean(false);
     /** Guards once-only bootstrap hook registration when bootstrapProduction runs. */
     private boolean preFreezeHookRegistered;
+    /** Distribution side used for production game-event wiring (v26.10-Alpha.6). */
+    private String productionEventSide;
+    /** Guards once-only dispatcher/tick-driver activation (v26.10-Alpha.6). */
+    private boolean gameEventWiringActive;
 
     private String aprismVersion;
     private String mcEdit;
@@ -1494,13 +1500,19 @@ public final class AprismRuntime {
         // Publish the distribution side before extensions initialize so
         // loader-support extensions can configure their host environment shims
         // (e.g. FabricLoader.getEnvironmentType) from the real launch side.
-        String publishedSide = side == null || side.isBlank()
-                ? "client" : side.trim().toLowerCase(java.util.Locale.ROOT);
+        String publishedSide = normalizeDistributionSide(side);
+        this.productionEventSide = publishedSide;
         System.setProperty("aprism.side", publishedSide);
         loadReport = new LoadReport();
         preFreezeContentDispatched.set(false);
         preFreezeHookRegistered = false;
+        gameEventWiringActive = false;
         performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
+        // v26.10-Alpha.6: register game-event hooks before any Minecraft class
+        // loads so the transformer injects on first load. Registering later
+        // requires retransform, which can report success while missing the
+        // dispatch on already-transformed classes (learned from v26.9-Alpha.8).
+        installProductionGameEventHooks(publishedSide);
         // v26.10-Alpha.1: vanilla freezes BuiltInRegistries inside
         // Bootstrap.bootStrap() (after Items/Blocks initialization). Mods must
         // get their common lifecycle and live content binding BEFORE that
@@ -1568,6 +1580,9 @@ public final class AprismRuntime {
                 }
             }
         }
+        // v26.10-Alpha.6: activate the production event path after mods have
+        // completed common lifecycle registration and before the side phase.
+        activateProductionGameEventWiring();
         // v26.7-Alpha.2: attempt command binding into the live Brigadier
         // dispatcher. The live instance is per-world (not statically
         // reachable yet), so this fails closed with NO_DISPATCHER until the
@@ -1619,7 +1634,9 @@ public final class AprismRuntime {
         }
         // v26.9-Alpha.3: report the post-dispatch state into the live
         // context tracker (push, never polled).
-        String sideKey = side == null ? "client" : side.trim().toLowerCase(java.util.Locale.ROOT);
+        String sideKey = productionEventSide != null
+                ? productionEventSide
+                : (side == null ? "client" : side.trim().toLowerCase(java.util.Locale.ROOT));
         if ("server".equals(sideKey)) {
             liveContextTracker.transition(
                     com.aprism.loader.livectx.LiveContext.Side.SERVER,
@@ -1681,6 +1698,78 @@ public final class AprismRuntime {
         // Emit the startup load report (timing + per-unit outcomes) so
         // launcher users can see exactly what loaded and what failed.
         LOG.info("\n" + loadReport.toSummary(aprismVersion));
+    }
+
+    /**
+     * Normalizes an explicit distribution side or detects it without loading
+     * a Minecraft class on the premain thread.
+     *
+     * @param side explicit side from the agent argument, or null/blank
+     * @return {@code client} or {@code server}
+     */
+    private static String normalizeDistributionSide(String side) {
+        if (side != null && !side.isBlank()) {
+            String normalized = side.trim().toLowerCase(java.util.Locale.ROOT);
+            if (GameEventWiring.CLIENT.equals(normalized)
+                    || GameEventWiring.SERVER.equals(normalized)) {
+                return normalized;
+            }
+        }
+        String detected = GameEventWiring.detectDistributionSide();
+        return detected != null ? detected : GameEventWiring.CLIENT;
+    }
+
+    /**
+     * Registers the production game-event targets early (premain) so the
+     * class transformer injects on the first Minecraft class load.
+     *
+     * @param side the normalized distribution side
+     */
+    private void installProductionGameEventHooks(String side) {
+        if (gameEventHookInstaller == null) {
+            return;
+        }
+        boolean remapped = mcProfile == McProfile.REMAPPED;
+        List<com.aprism.loader.gameevent.GameEventHookInstaller.HookTarget> targets =
+                GameEventWiring.targetsFor(side, remapped, officialMappings);
+        if (targets.isEmpty()) {
+            if (remapped && officialMappings == null) {
+                LOG.warning("Game-event hooks not installed: remapped profile "
+                        + "requires official mappings");
+            } else {
+                LOG.warning("Game-event hooks not installed: no targets for side=" + side);
+            }
+            return;
+        }
+        for (var target : targets) {
+            gameEventHookInstaller.install(target);
+        }
+        LOG.info("Production game-event hooks installed: side=" + side
+                + ", count=" + targets.size());
+    }
+
+    /**
+     * Attaches the dispatcher and tick driver once mods are ready. The
+     * dedicated-server and client distributions each own one tick stream; the
+     * integrated server is intentionally not hooked separately in a client JVM.
+     */
+    private void activateProductionGameEventWiring() {
+        if (gameEventWiringActive || gameEventDispatcher == null
+                || tickSchedulerDriver == null) {
+            return;
+        }
+        String side = productionEventSide != null
+                ? productionEventSide : normalizeDistributionSide(null);
+        TickSide tickSide = GameEventWiring.SERVER.equals(side)
+                ? TickSide.SERVER : TickSide.CLIENT;
+        tickSchedulerDriver.setActiveSide(tickSide);
+        tickSchedulerDriver.attach();
+        gameEventDispatcher.setAttached(true);
+        gameEventWiringActive = true;
+        int hookCount = gameEventHookInstaller == null
+                ? 0 : gameEventHookInstaller.getRegisteredTargets().size();
+        LOG.info("Game-event wiring active: side=" + side
+                + ", activeTickSide=" + tickSide + ", hooks=" + hookCount);
     }
 
     /**
@@ -2359,6 +2448,8 @@ public final class AprismRuntime {
             resourceReloadTrigger = null;
         }
         resourceReloadRegistry.clear();
+        productionEventSide = null;
+        gameEventWiringActive = false;
         // v26.3-Alpha.5: clear the rendering provider registry.
         renderingRegistry.clear();
         loadReport = null;

@@ -28,6 +28,8 @@ public final class MethodHookRegistry {
     private static final Logger LOG = Logger.getLogger("aprism.lowlevel");
 
     private static final Map<String, List<Runnable>> HOOKS = new ConcurrentHashMap<>();
+    /** Exit hooks run immediately before a matched method returns (v26.10-Alpha.6). */
+    private static final Map<String, List<Runnable>> EXIT_HOOKS = new ConcurrentHashMap<>();
 
     private MethodHookRegistry() {
     }
@@ -78,6 +80,55 @@ public final class MethodHookRegistry {
     }
 
     /**
+     * Registers a listener that runs immediately before the hooked method
+     * returns (all normal return opcodes, v26.10-Alpha.6). This complements
+     * the on-enter {@link #register} hook so events such as tick-end can fire
+     * after the real method body has completed.
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @param listener   the callback invoked before each normal return
+     */
+    public static void registerExit(String className, String methodName, String descriptor,
+            Runnable listener) {
+        if (listener == null) {
+            throw new IllegalArgumentException("listener must not be null");
+        }
+        EXIT_HOOKS.computeIfAbsent(hookKey(className, methodName, descriptor),
+                k -> new CopyOnWriteArrayList<>()).add(listener);
+    }
+
+    /**
+     * Removes a previously registered exit hook listener.
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @param listener   the callback to remove
+     */
+    public static void unregisterExit(String className, String methodName, String descriptor,
+            Runnable listener) {
+        List<Runnable> list = EXIT_HOOKS.get(hookKey(className, methodName, descriptor));
+        if (list != null) {
+            list.remove(listener);
+        }
+    }
+
+    /**
+     * Whether any exit listener is registered for a method.
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @return true when at least one exit listener is registered
+     */
+    public static boolean hasExitHook(String className, String methodName, String descriptor) {
+        List<Runnable> list = EXIT_HOOKS.get(hookKey(className, methodName, descriptor));
+        return list != null && !list.isEmpty();
+    }
+
+    /**
      * Whether any listener is registered for any method of the given class.
      * Used as a fast pre-check by the transformer to skip the ASM pass when
      * no hooks exist for the class at all.
@@ -87,8 +138,13 @@ public final class MethodHookRegistry {
      */
     public static boolean hasAnyHookForClass(String className) {
         String prefix = className + ".";
-        for (String key : HOOKS.keySet()) {
-            if (key.startsWith(prefix)) {
+        for (var entry : HOOKS.entrySet()) {
+            if (entry.getKey().startsWith(prefix) && !entry.getValue().isEmpty()) {
+                return true;
+            }
+        }
+        for (var entry : EXIT_HOOKS.entrySet()) {
+            if (entry.getKey().startsWith(prefix) && !entry.getValue().isEmpty()) {
                 return true;
             }
         }
@@ -118,7 +174,22 @@ public final class MethodHookRegistry {
      * @param hookKey the hook key (see {@link #hookKey})
      */
     public static void fire(String hookKey) {
-        List<Runnable> list = HOOKS.get(hookKey);
+        fireListeners(HOOKS, hookKey, "entry");
+    }
+
+    /**
+     * Fires all exit listeners registered for the given hook key. Called by
+     * bytecode injected immediately before a normal return.
+     *
+     * @param hookKey the hook key (see {@link #hookKey})
+     */
+    public static void fireExit(String hookKey) {
+        fireListeners(EXIT_HOOKS, hookKey, "exit");
+    }
+
+    private static void fireListeners(Map<String, List<Runnable>> registry,
+            String hookKey, String phase) {
+        List<Runnable> list = registry.get(hookKey);
         if (list == null || list.isEmpty()) {
             return;
         }
@@ -126,15 +197,17 @@ public final class MethodHookRegistry {
             try {
                 listener.run();
             } catch (Throwable t) {
-                LOG.warning("Method hook " + hookKey + " threw: " + t);
+                LOG.warning("Method hook " + phase + " " + hookKey + " threw: " + t);
             }
         }
     }
 
     /**
-     * Removes all hooks. Called on runtime shutdown for a clean reload cycle.
+     * Removes all hooks, entry and exit. Called on runtime shutdown for a clean
+     * reload cycle.
      */
     public static void clear() {
         HOOKS.clear();
+        EXIT_HOOKS.clear();
     }
 }

@@ -67,10 +67,17 @@ public final class GameEventHookInstaller {
             return;
         }
         Runnable callback = createCallback(target.eventType());
-        MethodHookRegistry.register(
-                target.className(), target.methodName(), target.descriptor(), callback);
-        registered.add(new RegisteredHook(target, callback));
-        LOG.info("Installed game-event hook: " + target.eventType()
+        boolean exitHook = usesExitHook(target.eventType());
+        if (exitHook) {
+            MethodHookRegistry.registerExit(
+                    target.className(), target.methodName(), target.descriptor(), callback);
+        } else {
+            MethodHookRegistry.register(
+                    target.className(), target.methodName(), target.descriptor(), callback);
+        }
+        registered.add(new RegisteredHook(target, callback, exitHook));
+        LOG.info("Installed game-event " + (exitHook ? "exit" : "entry")
+                + " hook: " + target.eventType()
                 + " -> " + target.className() + "." + target.methodName() + target.descriptor());
     }
 
@@ -94,9 +101,15 @@ public final class GameEventHookInstaller {
      */
     public void uninstallAll() {
         for (RegisteredHook rh : registered) {
-            MethodHookRegistry.unregister(
-                    rh.target().className(), rh.target().methodName(),
-                    rh.target().descriptor(), rh.callback());
+            if (rh.exitHook()) {
+                MethodHookRegistry.unregisterExit(
+                        rh.target().className(), rh.target().methodName(),
+                        rh.target().descriptor(), rh.callback());
+            } else {
+                MethodHookRegistry.unregister(
+                        rh.target().className(), rh.target().methodName(),
+                        rh.target().descriptor(), rh.callback());
+            }
         }
         registered.clear();
     }
@@ -122,6 +135,17 @@ public final class GameEventHookInstaller {
             case WORLD_LOAD -> () -> dispatcher.fireWorldLoad("");
             case WORLD_UNLOAD -> () -> dispatcher.fireWorldUnload("");
         };
+    }
+
+    /**
+     * Tick-end must observe the method after its body completed, so it uses
+     * the exit hook path introduced in v26.10-Alpha.6.
+     *
+     * @param eventType the event type a target drives
+     * @return true when the target must run at method exit
+     */
+    private static boolean usesExitHook(EventType eventType) {
+        return eventType == EventType.TICK_END;
     }
 
     /**
@@ -170,6 +194,6 @@ public final class GameEventHookInstaller {
      * that {@link #uninstallAll()} can remove the exact same callback
      * instance from {@link MethodHookRegistry}.
      */
-    private record RegisteredHook(HookTarget target, Runnable callback) {
+    private record RegisteredHook(HookTarget target, Runnable callback, boolean exitHook) {
     }
 }

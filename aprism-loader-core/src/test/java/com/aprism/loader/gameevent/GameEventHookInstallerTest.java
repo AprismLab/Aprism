@@ -147,6 +147,11 @@ class GameEventHookInstallerTest {
                     "()V", GameEventHookInstaller.EventType.TICK_END);
             installer.install(target);
 
+            assertThat(MethodHookRegistry.hasExitHook(
+                    "net/minecraft/server/MinecraftServer", "tickServer", "()V")).isTrue();
+            assertThat(MethodHookRegistry.hasHook(
+                    "net/minecraft/server/MinecraftServer", "tickServer", "()V")).isFalse();
+
             var received = new java.util.concurrent.atomic.AtomicReference<GameTickEvent>();
             eventBus.register(GameTickEvent.class, event -> {
                 if (event.getStage() == GameTickEvent.Stage.END) {
@@ -156,7 +161,7 @@ class GameEventHookInstallerTest {
 
             String key = MethodHookRegistry.hookKey(
                     "net/minecraft/server/MinecraftServer", "tickServer", "()V");
-            MethodHookRegistry.fire(key);
+            MethodHookRegistry.fireExit(key);
 
             assertThat(received.get()).isNotNull();
         }
@@ -277,6 +282,9 @@ class GameEventHookInstallerTest {
             MethodHookRegistry.fire(key);
 
             assertThat(startReceived.get()).isTrue();
+            assertThat(endReceived.get()).isFalse();
+
+            MethodHookRegistry.fireExit(key);
             assertThat(endReceived.get()).isTrue();
         }
     }

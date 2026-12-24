@@ -123,15 +123,13 @@ public final class OfficialMappings {
             return;
         }
         String officialSig = line.substring(0, arrow).trim();
-        int sp = officialSig.lastIndexOf(' ');
-        if (sp > 0) {
-            officialSig = officialSig.substring(sp + 1);
-        }
         int paren = officialSig.indexOf('(');
-        if (paren <= 0) {
+        int closeParen = paren > 0 ? officialSig.indexOf(')', paren) : -1;
+        if (paren <= 0 || closeParen < paren) {
             return;
         }
-        String officialName = officialSig.substring(0, paren);
+        int nameStart = officialSig.lastIndexOf(' ', paren) + 1;
+        String officialName = officialSig.substring(nameStart, paren);
         String obfName = line.substring(arrow + 4).trim();
         int obfParen = obfName.indexOf('(');
         if (obfParen > 0) {
@@ -142,13 +140,12 @@ public final class OfficialMappings {
         // v26.8-Alpha.9: keep the parameter-type key so same-name overloads
         // (e.g. containsKey(ResourceLocation) vs containsKey(ResourceKey))
         // resolve to their own runtime names instead of last-wins.
-        int closeParen = officialSig.indexOf(')', paren);
-        if (closeParen > paren) {
-            String sigKey = officialName + "("
-                    + officialSig.substring(paren + 1, closeParen) + ")";
-            methodsBySig.computeIfAbsent(officialClass, k -> new HashMap<>())
-                    .put(sigKey, obfName);
-        }
+        // v26.10-Alpha.6: strip whitespace inside the parameter list so
+        // multi-argument ProGuard mappings (", ") match descriptor lookups.
+        String params = officialSig.substring(paren + 1, closeParen)
+                .replaceAll("\\s+", "");
+        methodsBySig.computeIfAbsent(officialClass, k -> new HashMap<>())
+                .put(officialName + "(" + params + ")", obfName);
     }
 
     /**
@@ -229,6 +226,74 @@ public final class OfficialMappings {
             }
         }
         return runtimeMethodName(officialClassName, officialMethodName);
+    }
+
+    /**
+     * Resolves an official method to its runtime name using a JVM descriptor
+     * to disambiguate overloads (v26.10-Alpha.6). For example,
+     * {@code (Lnet/minecraft/client/gui/screens/Screen;ZZ)V} selects the
+     * three-argument {@code disconnect} mapping rather than a same-name
+     * two-argument overload.
+     *
+     * @param officialClassName the official class name
+     * @param officialMethodName the official method name
+     * @param officialDescriptor the official JVM method descriptor
+     * @return the runtime method name
+     */
+    public String runtimeMethodName(String officialClassName,
+            String officialMethodName, String officialDescriptor) {
+        String[] paramTypes = parameterTypeNames(officialDescriptor);
+        if (paramTypes == null) {
+            return runtimeMethodName(officialClassName, officialMethodName);
+        }
+        return runtimeMethodName(officialClassName, officialMethodName, paramTypes);
+    }
+
+    private static String[] parameterTypeNames(String descriptor) {
+        if (descriptor == null || descriptor.isEmpty()
+                || descriptor.charAt(0) != '(') {
+            return null;
+        }
+        java.util.List<String> params = new java.util.ArrayList<>();
+        int i = 1;
+        while (i < descriptor.length() && descriptor.charAt(i) != ')') {
+            int dims = 0;
+            while (i < descriptor.length() && descriptor.charAt(i) == '[') {
+                dims++;
+                i++;
+            }
+            if (i >= descriptor.length()) {
+                return null;
+            }
+            char c = descriptor.charAt(i++);
+            String base;
+            switch (c) {
+                case 'B' -> base = "byte";
+                case 'C' -> base = "char";
+                case 'D' -> base = "double";
+                case 'F' -> base = "float";
+                case 'I' -> base = "int";
+                case 'J' -> base = "long";
+                case 'S' -> base = "short";
+                case 'Z' -> base = "boolean";
+                case 'L' -> {
+                    int end = descriptor.indexOf(';', i);
+                    if (end < 0) {
+                        return null;
+                    }
+                    base = descriptor.substring(i, end).replace('/', '.');
+                    i = end + 1;
+                }
+                default -> {
+                    return null;
+                }
+            }
+            params.add(base + "[]".repeat(dims));
+        }
+        if (i >= descriptor.length() || descriptor.charAt(i) != ')') {
+            return null;
+        }
+        return params.toArray(new String[0]);
     }
 
     private static void parseFieldLine(String line, String officialClass,

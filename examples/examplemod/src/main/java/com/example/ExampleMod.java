@@ -1,11 +1,16 @@
 package com.example;
 
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Logger;
 
 import com.aprism.api.AprismContext;
 import com.aprism.api.IAprismMod;
+import com.aprism.api.gameevent.GameTickEvent;
+import com.aprism.api.gameevent.WorldLoadEvent;
+import com.aprism.api.gameevent.WorldUnloadEvent;
 import com.aprism.api.keybinding.KeyBindingSpec;
 import com.aprism.api.networking.PacketChannel;
+import com.aprism.api.scheduler.TickSide;
 import com.aprism.api.settings.SettingsAccess;
 
 /**
@@ -69,6 +74,39 @@ public final class ExampleMod implements IAprismMod {
                 + ", settings=" + settings.keys()
                 + ", smokeGreeting=" + settings.getString("smokeGreeting")
                 + ", smokeBanner=" + settings.getBool("smokeBanner"));
+        // v26.10-Alpha.6 live proof: subscribe to production game events and
+        // drive a repeating task through the attached tick scheduler.
+        AtomicLong tickStarts = new AtomicLong();
+        AtomicLong tickEnds = new AtomicLong();
+        context.getEventBus().register(GameTickEvent.class, event -> {
+            if (event.getStage() == GameTickEvent.Stage.START) {
+                long count = tickStarts.incrementAndGet();
+                if (count <= 3 || count % 100 == 0) {
+                    log.info("[ExampleMod] GameTickEvent START #" + count
+                            + " tick=" + event.getTickNumber());
+                }
+            } else {
+                long count = tickEnds.incrementAndGet();
+                if (count <= 3) {
+                    log.info("[ExampleMod] GameTickEvent END #" + count
+                            + " tick=" + event.getTickNumber());
+                }
+            }
+        });
+        context.getEventBus().register(WorldLoadEvent.class, event ->
+                log.info("[ExampleMod] WorldLoadEvent worldId='" + event.getWorldId() + "'"));
+        context.getEventBus().register(WorldUnloadEvent.class, event ->
+                log.info("[ExampleMod] WorldUnloadEvent worldId='" + event.getWorldId() + "'"));
+        TickSide side = "server".equalsIgnoreCase(System.getProperty("aprism.side"))
+                ? TickSide.SERVER : TickSide.CLIENT;
+        AtomicLong scheduledFires = new AtomicLong();
+        context.getTickScheduler().schedule(side, 20, (Runnable) () -> {
+            long count = scheduledFires.incrementAndGet();
+            if (count <= 5) {
+                log.info("[ExampleMod] scheduled " + side + " task fired #" + count);
+            }
+        });
+        log.info("[ExampleMod] game-event probes registered: side=" + side);
     }
 
     @Override
