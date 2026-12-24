@@ -27,7 +27,44 @@ import java.lang.reflect.Method;
 public final class LiveInstanceDiscovery {
 // GitHub@NDBlockConnect | BlockConnect@StarsailsClover
 
+    private static volatile Object capturedServer;
+
     private LiveInstanceDiscovery() {
+    }
+
+    /**
+     * Remembers a live {@code MinecraftServer} captured by a receiver hook
+     * (v26.10-Alpha.7). The dedicated server has no static singleton, so the
+     * loader captures the instance from {@code createLevels}/{@code stopServer}.
+     *
+     * @param candidate a candidate server instance (may be null or another type)
+     */
+    public static void captureServerInstance(Object candidate) {
+        if (candidate == null) {
+            return;
+        }
+        for (Class<?> c = candidate.getClass(); c != null; c = c.getSuperclass()) {
+            String name = c.getName();
+            if (name.equals("net.minecraft.server.MinecraftServer")
+                    || name.endsWith("MinecraftServer")) {
+                capturedServer = candidate;
+                return;
+            }
+        }
+    }
+
+    /**
+     * @return the captured live dedicated server instance, or null
+     */
+    public static Object capturedServerInstance() {
+        return capturedServer;
+    }
+
+    /**
+     * Clears captured instances (runtime shutdown/tests).
+     */
+    public static void reset() {
+        capturedServer = null;
     }
 
     /** @return the live client instance, or null outside a client JVM. */
@@ -97,6 +134,28 @@ public final class LiveInstanceDiscovery {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /**
+     * @return the captured dedicated-server Brigadier dispatcher, or null
+     */
+    public static Object dedicatedCommandDispatcher() {
+        Object server = capturedServer;
+        if (server == null) {
+            return null;
+        }
+        Object commands = methodValue(server, "getCommands");
+        return commands == null ? null : methodValue(commands, "getDispatcher");
+    }
+
+    /**
+     * Tries the dedicated server first, then the integrated server.
+     *
+     * @return a live Brigadier dispatcher, or null when none is available
+     */
+    public static Object liveCommandDispatcher() {
+        Object dedicated = dedicatedCommandDispatcher();
+        return dedicated != null ? dedicated : integratedCommandDispatcher();
     }
 
     private static Object fieldValue(Object target, String name)

@@ -46,19 +46,21 @@ class GameEventWiringTest {
     }
 
     @Test
-    void serverTargetsCoverTickStartAndEndOnly() {
+    void serverTargetsCoverTickAndWorldTransitions() {
         List<HookTarget> targets = GameEventWiring.targetsFor(
                 GameEventWiring.SERVER, false, null);
 
-        assertThat(targets).hasSize(2);
+        assertThat(targets).hasSize(4);
         assertThat(targets).extracting(HookTarget::className)
                 .containsOnly("net/minecraft/server/MinecraftServer");
         assertThat(targets).extracting(HookTarget::methodName)
-                .containsOnly("tickServer");
+                .containsExactly("tickServer", "tickServer", "createLevels", "stopServer");
         assertThat(targets).extracting(HookTarget::descriptor)
-                .containsOnly("(Ljava/util/function/BooleanSupplier;)V");
+                .containsExactly("(Ljava/util/function/BooleanSupplier;)V",
+                        "(Ljava/util/function/BooleanSupplier;)V", "()V", "()V");
         assertThat(targets).extracting(HookTarget::eventType)
-                .containsExactly(EventType.TICK_START, EventType.TICK_END);
+                .containsExactly(EventType.TICK_START, EventType.TICK_END,
+                        EventType.WORLD_LOAD, EventType.WORLD_UNLOAD);
     }
 
     @Test
@@ -95,6 +97,29 @@ class GameEventWiringTest {
         assertThat(targets.get(3).className()).isEqualTo("gui");
         assertThat(targets.get(3).methodName()).isEqualTo("c");
         assertThat(targets.get(3).descriptor()).isEqualTo("()V");
+    }
+
+    @Test
+    void remappedServerProfileTranslatesWorldTargets(@TempDir Path tempDir)
+            throws Exception {
+        Path mappingsFile = tempDir.resolve("server-client.txt");
+        Files.writeString(mappingsFile, """
+                net.minecraft.server.MinecraftServer -> srv:
+                    void tickServer(java.util.function.BooleanSupplier) -> t
+                    void createLevels() -> c
+                    void stopServer() -> s
+                """);
+
+        OfficialMappings mappings = OfficialMappings.load(mappingsFile);
+        List<HookTarget> targets = GameEventWiring.targetsFor(
+                GameEventWiring.SERVER, true, mappings);
+
+        assertThat(targets).hasSize(4);
+        assertThat(targets).extracting(HookTarget::className).containsOnly("srv");
+        assertThat(targets).extracting(HookTarget::methodName)
+                .containsExactly("t", "t", "c", "s");
+        assertThat(targets.get(0).descriptor())
+                .isEqualTo("(Ljava/util/function/BooleanSupplier;)V");
     }
 
     @Test

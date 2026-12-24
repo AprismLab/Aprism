@@ -9,5 +9,5 @@ dependencies {
 
 aprismPackaging {
     manifestFile = 'aprism.manifest.json'
-    aprismBaseline = 'v26.10-Alpha.6'
+    aprismBaseline = 'v26.10-Alpha.7'
 }

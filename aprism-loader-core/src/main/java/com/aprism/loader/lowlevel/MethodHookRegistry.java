@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 /**
@@ -30,6 +31,12 @@ public final class MethodHookRegistry {
     private static final Map<String, List<Runnable>> HOOKS = new ConcurrentHashMap<>();
     /** Exit hooks run immediately before a matched method returns (v26.10-Alpha.6). */
     private static final Map<String, List<Runnable>> EXIT_HOOKS = new ConcurrentHashMap<>();
+    /** Entry hooks that receive the target instance ({@code this}) (v26.10-Alpha.7). */
+    private static final Map<String, List<Consumer<Object>>> RECEIVER_HOOKS =
+            new ConcurrentHashMap<>();
+    /** Exit hooks that receive the target instance ({@code this}) (v26.10-Alpha.7). */
+    private static final Map<String, List<Consumer<Object>>> EXIT_RECEIVER_HOOKS =
+            new ConcurrentHashMap<>();
 
     private MethodHookRegistry() {
     }
@@ -129,6 +136,109 @@ public final class MethodHookRegistry {
     }
 
     /**
+     * Whether any receiver entry listener is registered for a method.
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @return true when at least one receiver entry listener is registered
+     */
+    public static boolean hasReceiverHook(String className, String methodName,
+            String descriptor) {
+        List<Consumer<Object>> list =
+                RECEIVER_HOOKS.get(hookKey(className, methodName, descriptor));
+        return list != null && !list.isEmpty();
+    }
+
+    /**
+     * Whether any receiver exit listener is registered for a method.
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @return true when at least one receiver exit listener is registered
+     */
+    public static boolean hasExitReceiverHook(String className, String methodName,
+            String descriptor) {
+        List<Consumer<Object>> list =
+                EXIT_RECEIVER_HOOKS.get(hookKey(className, methodName, descriptor));
+        return list != null && !list.isEmpty();
+    }
+
+    /**
+     * Registers an entry listener that receives the target method's
+     * {@code this} instance (v26.10-Alpha.7). Intended for instance methods
+     * whose callbacks need to inspect the live object, such as capturing a
+     * dedicated server instance or reading the current client level.
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @param listener   the callback invoked with the receiver instance
+     */
+    public static void registerReceiver(String className, String methodName,
+            String descriptor, Consumer<Object> listener) {
+        if (listener == null) {
+            throw new IllegalArgumentException("listener must not be null");
+        }
+        RECEIVER_HOOKS.computeIfAbsent(hookKey(className, methodName, descriptor),
+                k -> new CopyOnWriteArrayList<>()).add(listener);
+    }
+
+    /**
+     * Removes a receiver entry hook listener.
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @param listener   the callback to remove
+     */
+    public static void unregisterReceiver(String className, String methodName,
+            String descriptor, Consumer<Object> listener) {
+        List<Consumer<Object>> list =
+                RECEIVER_HOOKS.get(hookKey(className, methodName, descriptor));
+        if (list != null) {
+            list.remove(listener);
+        }
+    }
+
+    /**
+     * Registers an exit listener that receives the target method's
+     * {@code this} instance immediately before a normal return
+     * (v26.10-Alpha.7).
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @param listener   the callback invoked with the receiver instance
+     */
+    public static void registerExitReceiver(String className, String methodName,
+            String descriptor, Consumer<Object> listener) {
+        if (listener == null) {
+            throw new IllegalArgumentException("listener must not be null");
+        }
+        EXIT_RECEIVER_HOOKS.computeIfAbsent(hookKey(className, methodName, descriptor),
+                k -> new CopyOnWriteArrayList<>()).add(listener);
+    }
+
+    /**
+     * Removes a receiver exit hook listener.
+     *
+     * @param className  the slashed class name
+     * @param methodName the method name
+     * @param descriptor the JVM descriptor
+     * @param listener   the callback to remove
+     */
+    public static void unregisterExitReceiver(String className, String methodName,
+            String descriptor, Consumer<Object> listener) {
+        List<Consumer<Object>> list =
+                EXIT_RECEIVER_HOOKS.get(hookKey(className, methodName, descriptor));
+        if (list != null) {
+            list.remove(listener);
+        }
+    }
+
+    /**
      * Whether any listener is registered for any method of the given class.
      * Used as a fast pre-check by the transformer to skip the ASM pass when
      * no hooks exist for the class at all.
@@ -144,6 +254,16 @@ public final class MethodHookRegistry {
             }
         }
         for (var entry : EXIT_HOOKS.entrySet()) {
+            if (entry.getKey().startsWith(prefix) && !entry.getValue().isEmpty()) {
+                return true;
+            }
+        }
+        for (var entry : RECEIVER_HOOKS.entrySet()) {
+            if (entry.getKey().startsWith(prefix) && !entry.getValue().isEmpty()) {
+                return true;
+            }
+        }
+        for (var entry : EXIT_RECEIVER_HOOKS.entrySet()) {
             if (entry.getKey().startsWith(prefix) && !entry.getValue().isEmpty()) {
                 return true;
             }
@@ -187,6 +307,42 @@ public final class MethodHookRegistry {
         fireListeners(EXIT_HOOKS, hookKey, "exit");
     }
 
+    /**
+     * Fires all receiver entry listeners for the given hook key.
+     *
+     * @param hookKey  the hook key (see {@link #hookKey})
+     * @param receiver the target method's {@code this} instance
+     */
+    public static void fireWithReceiver(String hookKey, Object receiver) {
+        fireReceiverListeners(RECEIVER_HOOKS, hookKey, receiver, "receiver-entry");
+    }
+
+    /**
+     * Fires all receiver exit listeners for the given hook key.
+     *
+     * @param hookKey  the hook key (see {@link #hookKey})
+     * @param receiver the target method's {@code this} instance
+     */
+    public static void fireExitWithReceiver(String hookKey, Object receiver) {
+        fireReceiverListeners(EXIT_RECEIVER_HOOKS, hookKey, receiver, "receiver-exit");
+    }
+
+    private static void fireReceiverListeners(
+            Map<String, List<Consumer<Object>>> registry,
+            String hookKey, Object receiver, String phase) {
+        List<Consumer<Object>> list = registry.get(hookKey);
+        if (list == null || list.isEmpty()) {
+            return;
+        }
+        for (Consumer<Object> listener : list) {
+            try {
+                listener.accept(receiver);
+            } catch (Throwable t) {
+                LOG.warning("Method hook " + phase + " " + hookKey + " threw: " + t);
+            }
+        }
+    }
+
     private static void fireListeners(Map<String, List<Runnable>> registry,
             String hookKey, String phase) {
         List<Runnable> list = registry.get(hookKey);
@@ -209,5 +365,7 @@ public final class MethodHookRegistry {
     public static void clear() {
         HOOKS.clear();
         EXIT_HOOKS.clear();
+        RECEIVER_HOOKS.clear();
+        EXIT_RECEIVER_HOOKS.clear();
     }
 }

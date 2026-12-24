@@ -33,6 +33,7 @@ public final class GameEventWiring {
     private static final String HUD_DISCONNECT_DESC = "()V";
     private static final String SERVER_TICK_DESC =
             "(Ljava/util/function/BooleanSupplier;)V";
+    private static final String SERVER_WORLD_DESC = "()V";
 
     private GameEventWiring() {
     }
@@ -42,9 +43,11 @@ public final class GameEventWiring {
      *
      * <p>The client distribution hooks {@code Minecraft.tick()} (entry/exit)
      * and the client world load/unload transitions. The dedicated server hooks
-     * {@code MinecraftServer.tickServer(BooleanSupplier)} (entry/exit). The
-     * integrated server is not hooked separately in a client JVM yet, so one
-     * tick event stream belongs to exactly one distribution.
+     * {@code MinecraftServer.tickServer(BooleanSupplier)} (entry/exit),
+     * {@code createLevels()} (world load, exit) and {@code stopServer()}
+     * (world unload, entry). The integrated server is not hooked separately in
+     * a client JVM, so one tick event stream belongs to exactly one
+     * distribution.
      *
      * @param side         {@code client} or {@code server}
      * @param remapProfile whether the running profile uses intermediary remaps
@@ -76,7 +79,11 @@ public final class GameEventWiring {
                     translate(SERVER_CLASS, "tickServer", SERVER_TICK_DESC,
                             EventType.TICK_START, remapProfile, mappings),
                     translate(SERVER_CLASS, "tickServer", SERVER_TICK_DESC,
-                            EventType.TICK_END, remapProfile, mappings));
+                            EventType.TICK_END, remapProfile, mappings),
+                    translate(SERVER_CLASS, "createLevels", SERVER_WORLD_DESC,
+                            EventType.WORLD_LOAD, remapProfile, mappings),
+                    translate(SERVER_CLASS, "stopServer", SERVER_WORLD_DESC,
+                            EventType.WORLD_UNLOAD, remapProfile, mappings));
         }
         return List.of();
     }

@@ -35,6 +35,32 @@ class BrigadierCommandBinderTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void proxyOnlyRunsHandlerForRunMethod() {
+        var reg = new com.aprism.loader.commands.CommandRegistrationImpl();
+        reg.openWindow();
+        java.util.concurrent.atomic.AtomicInteger runs =
+                new java.util.concurrent.atomic.AtomicInteger();
+        reg.register(new CommandSpec("aprism_only_run", "test",
+                (Runnable) runs::incrementAndGet));
+        reg.freezeWindow();
+
+        var dispatcher = new com.mojang.brigadier.CommandDispatcher<Object>();
+        var binder = new BrigadierCommandBinder(reg);
+        binder.attachDispatcher(dispatcher);
+        binder.bindAll();
+
+        var command = (com.mojang.brigadier.Command<Object>)
+                dispatcher.registered.get("aprism_only_run");
+        assertNotNull(command);
+        assertTrue(command.toString().contains("aprism_only_run"));
+        assertEquals(System.identityHashCode(command), command.hashCode());
+        assertEquals(0, runs.get(), "toString/hashCode must not execute the handler");
+        assertEquals(1, command.run(null));
+        assertEquals(1, runs.get());
+    }
+
+    @Test
     void noDispatcherRefusesFailClosed() {
         var reg = new com.aprism.loader.commands.CommandRegistrationImpl();
         reg.openWindow();

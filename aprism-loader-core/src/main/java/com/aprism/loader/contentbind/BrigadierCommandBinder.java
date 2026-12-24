@@ -45,6 +45,8 @@ public final class BrigadierCommandBinder {
     private final CommandRegistration registration;
     private boolean remapProfile;
     private Object liveDispatcher;
+    private volatile boolean polling;
+    private volatile Thread pollerThread;
 
     /**
      * Outcome of one bind attempt.
@@ -110,24 +112,37 @@ public final class BrigadierCommandBinder {
     /**
      * Spawns a daemon poller that retries the bind every 2 s (up to
      * {@code timeoutMs}) until the live dispatcher appears - typically when
-     * the player joins a single-player world and the integrated server
-     * starts. Never blocks the caller.
+     * the player joins a single-player world or a dedicated server finishes
+     * startup. After the first successful bind, the poller keeps following
+     * dispatcher identity changes: {@code /reload} replaces the server's
+     * {@code ReloadableServerResources} and therefore its Brigadier
+     * dispatcher, so commands must be rebound onto the new one
+     * (v26.10-Alpha.7). Never blocks the caller.
      *
-     * @param timeoutMs total polling budget in milliseconds
+     * @param timeoutMs total polling budget before the first successful bind
      */
     public void bindWhenAvailable(long timeoutMs) {
+        stop();
+        polling = true;
         Thread poller = new Thread(() -> {
             long deadline = System.currentTimeMillis() + timeoutMs;
-            while (System.currentTimeMillis() < deadline) {
+            Object lastDispatcher = null;
+            boolean bound = false;
+            while (polling && (bound || System.currentTimeMillis() < deadline)) {
                 try {
-                    Object d = LiveInstanceDiscovery.integratedCommandDispatcher();
-                    if (d != null) {
+                    Object d = LiveInstanceDiscovery.liveCommandDispatcher();
+                    if (d != null && d != lastDispatcher) {
                         attachDispatcher(d);
-                        LOG.info("Live command dispatcher discovered (integrated server)");
+                        if (bound) {
+                            LOG.info("Live command dispatcher changed after reload; rebinding");
+                        } else {
+                            LOG.info("Live command dispatcher discovered (live server)");
+                        }
                         List<BindResult> results = bindAll();
                         if (!results.isEmpty()
                                 && results.stream().anyMatch(BindResult::ok)) {
-                            return;
+                            lastDispatcher = d;
+                            bound = true;
                         }
                     }
                 } catch (RuntimeException e) {
@@ -136,13 +151,29 @@ public final class BrigadierCommandBinder {
                 try {
                     Thread.sleep(2000);
                 } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
                     return;
                 }
             }
-            LOG.info("Deferred command binding gave up after " + timeoutMs + " ms");
+            if (!bound) {
+                LOG.info("Deferred command binding gave up after " + timeoutMs + " ms");
+            }
         }, "aprism-command-bind");
         poller.setDaemon(true);
+        pollerThread = poller;
         poller.start();
+    }
+
+    /**
+     * Stops the deferred/follow-up poller (runtime shutdown).
+     */
+    public void stop() {
+        polling = false;
+        Thread t = pollerThread;
+        if (t != null) {
+            t.interrupt();
+            pollerThread = null;
+        }
     }
 
     /**
@@ -192,6 +223,15 @@ public final class BrigadierCommandBinder {
             Class<?> commandInterface = loader.loadClass(BRIGADIER_COMMAND);
             Object command = Proxy.newProxyInstance(loader, new Class<?>[] {commandInterface},
                     (proxy, method, args) -> {
+                        if (!"run".equals(method.getName())) {
+                            return switch (method.getName()) {
+                                case "toString" -> "AprismCommand[" + spec.name() + "]";
+                                case "hashCode" -> System.identityHashCode(proxy);
+                                case "equals" -> proxy == (args != null && args.length > 0
+                                        ? args[0] : null);
+                                default -> defaultValue(method.getReturnType());
+                            };
+                        }
                         try {
                             runHandler(spec);
                             return 1; // brigadier SUCCESS single int
@@ -213,6 +253,37 @@ public final class BrigadierCommandBinder {
             LOG.warning("Failed to bind command '" + spec.name() + "': " + cause);
             return new BindResult(spec.name(), false, "ENTRY_FAILED");
         }
+    }
+
+    private static Object defaultValue(Class<?> type) {
+        if (!type.isPrimitive()) {
+            return null;
+        }
+        if (type == boolean.class) {
+            return false;
+        }
+        if (type == char.class) {
+            return '\0';
+        }
+        if (type == byte.class) {
+            return (byte) 0;
+        }
+        if (type == short.class) {
+            return (short) 0;
+        }
+        if (type == int.class) {
+            return 0;
+        }
+        if (type == long.class) {
+            return 0L;
+        }
+        if (type == float.class) {
+            return 0f;
+        }
+        if (type == double.class) {
+            return 0d;
+        }
+        return null;
     }
 
     /** Adapts the untyped handler: Runnable handlers run; others no-op. */

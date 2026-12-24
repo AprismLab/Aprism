@@ -13,7 +13,8 @@ public final class WorldUnloadEvent extends AbstractGameEvent {
     private final String worldId;
 
     /**
-     * @param worldId the world identifier (level/save name)
+     * @param worldId the world identifier (the dimension identifier such as
+     *                {@code minecraft:overworld}; empty when unavailable)
      */
     public WorldUnloadEvent(String worldId) {
         super(AprismPhase.COMPLETE, false);

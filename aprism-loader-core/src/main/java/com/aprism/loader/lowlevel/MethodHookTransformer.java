@@ -55,13 +55,18 @@ public final class MethodHookTransformer extends ClassVisitor {
                 || "<clinit>".equals(name)) {
             return mv;
         }
+        boolean staticMethod = (access & Opcodes.ACC_STATIC) != 0;
         boolean entry = MethodHookRegistry.hasHook(className, name, descriptor);
         boolean exit = MethodHookRegistry.hasExitHook(className, name, descriptor);
-        if (!entry && !exit) {
+        boolean entryReceiver = !staticMethod
+                && MethodHookRegistry.hasReceiverHook(className, name, descriptor);
+        boolean exitReceiver = !staticMethod
+                && MethodHookRegistry.hasExitReceiverHook(className, name, descriptor);
+        if (!entry && !exit && !entryReceiver && !exitReceiver) {
             return mv;
         }
         return new HookInjectionVisitor(api, mv, className, name, descriptor,
-                entry, exit);
+                entry, exit, entryReceiver, exitReceiver);
     }
 
     /**
@@ -74,29 +79,44 @@ public final class MethodHookTransformer extends ClassVisitor {
         private final String hookKey;
         private final boolean injectEntry;
         private final boolean injectExit;
+        private final boolean injectEntryReceiver;
+        private final boolean injectExitReceiver;
         private boolean entryInjected;
 
         HookInjectionVisitor(int api, MethodVisitor mv, String className, String methodName,
-                String descriptor, boolean injectEntry, boolean injectExit) {
+                String descriptor, boolean injectEntry, boolean injectExit,
+                boolean injectEntryReceiver, boolean injectExitReceiver) {
             super(api, mv);
             this.hookKey = MethodHookRegistry.hookKey(className, methodName, descriptor);
             this.injectEntry = injectEntry;
             this.injectExit = injectExit;
+            this.injectEntryReceiver = injectEntryReceiver;
+            this.injectExitReceiver = injectExitReceiver;
         }
 
         @Override
         public void visitCode() {
             super.visitCode();
-            if (injectEntry && !entryInjected) {
+            if (!entryInjected) {
                 entryInjected = true;
-                emitFire("fire");
+                if (injectEntry) {
+                    emitFire("fire", false);
+                }
+                if (injectEntryReceiver) {
+                    emitFire("fireWithReceiver", true);
+                }
             }
         }
 
         @Override
         public void visitInsn(int opcode) {
-            if (injectExit && isNormalReturn(opcode)) {
-                emitFire("fireExit");
+            if (isNormalReturn(opcode)) {
+                if (injectExit) {
+                    emitFire("fireExit", false);
+                }
+                if (injectExitReceiver) {
+                    emitFire("fireExitWithReceiver", true);
+                }
             }
             super.visitInsn(opcode);
         }
@@ -105,11 +125,18 @@ public final class MethodHookTransformer extends ClassVisitor {
             return opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN;
         }
 
-        private void emitFire(String methodName) {
+        private void emitFire(String methodName, boolean receiver) {
             super.visitLdcInsn(hookKey);
-            super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                    "com/aprism/loader/lowlevel/MethodHookRegistry",
-                    methodName, "(Ljava/lang/String;)V", false);
+            if (receiver) {
+                super.visitVarInsn(Opcodes.ALOAD, 0);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                        "com/aprism/loader/lowlevel/MethodHookRegistry",
+                        methodName, "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+            } else {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                        "com/aprism/loader/lowlevel/MethodHookRegistry",
+                        methodName, "(Ljava/lang/String;)V", false);
+            }
         }
     }
 }

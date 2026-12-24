@@ -53,6 +53,7 @@ import com.aprism.loader.keybinding.KeyBindingRegistryImpl;
 import com.aprism.loader.keybinding.KeyBindingBindingInstaller;
 import com.aprism.loader.resourcereload.ResourceReloadRegistryImpl;
 import com.aprism.loader.resourcereload.ResourceReloadTrigger;
+import com.aprism.loader.resourcereload.ResourceReloadWiring;
 import com.aprism.loader.scheduler.TickSchedulerImpl;
 import com.aprism.loader.scheduler.TickSchedulerDriver;
 import com.aprism.loader.networking.NetworkingRegistry;
@@ -187,6 +188,10 @@ public final class AprismRuntime {
     private String productionEventSide;
     /** Guards once-only dispatcher/tick-driver activation (v26.10-Alpha.6). */
     private boolean gameEventWiringActive;
+    /** Guards once-only resource-reload hook installation (v26.10-Alpha.7). */
+    private boolean resourceReloadWiringInstalled;
+    /** Live production command binder poller, stopped on shutdown (v26.10-Alpha.7). */
+    private com.aprism.loader.contentbind.BrigadierCommandBinder productionCommandBinder;
 
     private String aprismVersion;
     private String mcEdit;
@@ -1507,12 +1512,16 @@ public final class AprismRuntime {
         preFreezeContentDispatched.set(false);
         preFreezeHookRegistered = false;
         gameEventWiringActive = false;
+        resourceReloadWiringInstalled = false;
         performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
         // v26.10-Alpha.6: register game-event hooks before any Minecraft class
         // loads so the transformer injects on first load. Registering later
         // requires retransform, which can report success while missing the
         // dispatch on already-transformed classes (learned from v26.9-Alpha.8).
         installProductionGameEventHooks(publishedSide);
+        // v26.10-Alpha.7: resource-reload hooks must likewise be registered
+        // before Minecraft's reload methods are first transformed.
+        installProductionResourceReloadHooks(publishedSide);
         // v26.10-Alpha.1: vanilla freezes BuiltInRegistries inside
         // Bootstrap.bootStrap() (after Items/Blocks initialization). Mods must
         // get their common lifecycle and live content binding BEFORE that
@@ -1590,15 +1599,16 @@ public final class AprismRuntime {
         try {
             BrigadierCommandBinder cmdBinder =
                     new BrigadierCommandBinder(commandRegistration);
+            productionCommandBinder = cmdBinder;
             cmdBinder.setRemapProfile(mcProfile == McProfile.REMAPPED);
             // v26.7-Alpha.5: discovery seam - attach the live integrated-
             // server dispatcher when one exists (single-player worlds).
             Object liveDispatcher =
                     com.aprism.loader.contentbind.LiveInstanceDiscovery
-                            .integratedCommandDispatcher();
+                            .liveCommandDispatcher();
             if (liveDispatcher != null) {
                 cmdBinder.attachDispatcher(liveDispatcher);
-                LOG.info("Live command dispatcher discovered (integrated server)");
+                LOG.info("Live command dispatcher discovered (live server)");
                 cmdBinder.bindAll();
             } else {
                 // v26.7-Alpha.5: world not joined yet - poll until the
@@ -1746,6 +1756,41 @@ public final class AprismRuntime {
         }
         LOG.info("Production game-event hooks installed: side=" + side
                 + ", count=" + targets.size());
+    }
+
+    /**
+     * Registers the production resource-reload hook targets early (premain)
+     * so {@code /reload} and client pack reloads reach registered mod
+     * listeners (v26.10-Alpha.7).
+     *
+     * @param side the normalized distribution side
+     */
+    private void installProductionResourceReloadHooks(String side) {
+        if (resourceReloadWiringInstalled || resourceReloadTrigger == null) {
+            return;
+        }
+        boolean remapped = mcProfile == McProfile.REMAPPED;
+        List<ResourceReloadTrigger.ReloadHookTarget> targets =
+                ResourceReloadWiring.targetsFor(side, remapped, officialMappings);
+        if (targets.isEmpty()) {
+            if (remapped && officialMappings == null) {
+                LOG.warning("Resource-reload hooks not installed: remapped profile "
+                        + "requires official mappings");
+            } else {
+                LOG.warning("Resource-reload hooks not installed: no targets for side=" + side);
+            }
+            return;
+        }
+        for (var target : targets) {
+            if (!target.isValid()) {
+                LOG.warning("Resource-reload hook target invalid: " + target);
+                continue;
+            }
+            resourceReloadTrigger.install(target);
+        }
+        resourceReloadWiringInstalled = true;
+        LOG.info("Production resource-reload hooks installed: side=" + side
+                + ", count=" + resourceReloadTrigger.getRegisteredTargets().size());
     }
 
     /**
@@ -2429,6 +2474,10 @@ public final class AprismRuntime {
             commandBindingInstaller.unbindAll();
             commandBindingInstaller = null;
         }
+        if (productionCommandBinder != null) {
+            productionCommandBinder.stop();
+            productionCommandBinder = null;
+        }
         commandRegistration.clear();
         // v26.5-Alpha.5: unbind key bindings first.
         if (keyBindingBindingInstaller != null) {
@@ -2448,8 +2497,11 @@ public final class AprismRuntime {
             resourceReloadTrigger = null;
         }
         resourceReloadRegistry.clear();
+        resourceReloadWiringInstalled = false;
         productionEventSide = null;
         gameEventWiringActive = false;
+        com.aprism.loader.gameevent.WorldIdentityResolver.reset();
+        com.aprism.loader.contentbind.LiveInstanceDiscovery.reset();
         // v26.3-Alpha.5: clear the rendering provider registry.
         renderingRegistry.clear();
         loadReport = null;

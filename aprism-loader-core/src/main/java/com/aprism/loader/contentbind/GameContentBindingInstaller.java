@@ -132,6 +132,11 @@ public final class GameContentBindingInstaller {
      */
     public List<BindingResult> bindAll() {
         List<BindingResult> results = new ArrayList<>();
+        int entityCount = gameRegistries.entities().size();
+        if (entityCount > 0) {
+            LOG.warning("Entity content recorded (" + entityCount
+                    + ") is not bound in v26.10; only item/block live binding is implemented");
+        }
         List<ItemContent> items = gameRegistries.items().keys().stream()
                 .map(k -> gameRegistries.items().get(k).orElseThrow()).toList();
         List<BlockContent> blocks = gameRegistries.blocks().keys().stream()

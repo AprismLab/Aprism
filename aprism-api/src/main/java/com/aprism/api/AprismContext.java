@@ -90,7 +90,14 @@ public interface AprismContext {
     }
 
     /**
-     * @return the typed entity content registry (v26.10-Alpha.5)
+     * Returns the typed entity content registry (v26.10-Alpha.5).
+     *
+     * <p><strong>Boundary:</strong> entries registered here are recorded in
+     * the Aprism registry only. Live Minecraft entity-type binding is not
+     * implemented in v26.10; only item and block content is bound into the
+     * game registries.
+     *
+     * @return the typed entity content registry
      */
     default com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.EntityContent>
             getEntityRegistry() {

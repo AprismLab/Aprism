@@ -2,8 +2,10 @@ package com.aprism.loader.gameevent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
 
+import com.aprism.loader.contentbind.LiveInstanceDiscovery;
 import com.aprism.loader.lowlevel.MethodHookRegistry;
 
 /**
@@ -66,17 +68,31 @@ public final class GameEventHookInstaller {
         if (target == null) {
             return;
         }
-        Runnable callback = createCallback(target.eventType());
         boolean exitHook = usesExitHook(target.eventType());
-        if (exitHook) {
+        boolean receiverHook = usesReceiverHook(target.eventType());
+        Object callback = createCallback(target.eventType());
+        if (receiverHook && exitHook) {
+            @SuppressWarnings("unchecked")
+            Consumer<Object> consumer = (Consumer<Object>) callback;
+            MethodHookRegistry.registerExitReceiver(
+                    target.className(), target.methodName(), target.descriptor(), consumer);
+        } else if (receiverHook) {
+            @SuppressWarnings("unchecked")
+            Consumer<Object> consumer = (Consumer<Object>) callback;
+            MethodHookRegistry.registerReceiver(
+                    target.className(), target.methodName(), target.descriptor(), consumer);
+        } else if (exitHook) {
             MethodHookRegistry.registerExit(
-                    target.className(), target.methodName(), target.descriptor(), callback);
+                    target.className(), target.methodName(), target.descriptor(),
+                    (Runnable) callback);
         } else {
             MethodHookRegistry.register(
-                    target.className(), target.methodName(), target.descriptor(), callback);
+                    target.className(), target.methodName(), target.descriptor(),
+                    (Runnable) callback);
         }
-        registered.add(new RegisteredHook(target, callback, exitHook));
-        LOG.info("Installed game-event " + (exitHook ? "exit" : "entry")
+        registered.add(new RegisteredHook(target, callback, exitHook, receiverHook));
+        LOG.info("Installed game-event " + (receiverHook ? "receiver-" : "")
+                + (exitHook ? "exit" : "entry")
                 + " hook: " + target.eventType()
                 + " -> " + target.className() + "." + target.methodName() + target.descriptor());
     }
@@ -101,14 +117,26 @@ public final class GameEventHookInstaller {
      */
     public void uninstallAll() {
         for (RegisteredHook rh : registered) {
-            if (rh.exitHook()) {
+            if (rh.receiverHook() && rh.exitHook()) {
+                @SuppressWarnings("unchecked")
+                Consumer<Object> consumer = (Consumer<Object>) rh.callback();
+                MethodHookRegistry.unregisterExitReceiver(
+                        rh.target().className(), rh.target().methodName(),
+                        rh.target().descriptor(), consumer);
+            } else if (rh.receiverHook()) {
+                @SuppressWarnings("unchecked")
+                Consumer<Object> consumer = (Consumer<Object>) rh.callback();
+                MethodHookRegistry.unregisterReceiver(
+                        rh.target().className(), rh.target().methodName(),
+                        rh.target().descriptor(), consumer);
+            } else if (rh.exitHook()) {
                 MethodHookRegistry.unregisterExit(
                         rh.target().className(), rh.target().methodName(),
-                        rh.target().descriptor(), rh.callback());
+                        rh.target().descriptor(), (Runnable) rh.callback());
             } else {
                 MethodHookRegistry.unregister(
                         rh.target().className(), rh.target().methodName(),
-                        rh.target().descriptor(), rh.callback());
+                        rh.target().descriptor(), (Runnable) rh.callback());
             }
         }
         registered.clear();
@@ -127,25 +155,44 @@ public final class GameEventHookInstaller {
      * @param eventType the game event type
      * @return a Runnable that fires the corresponding dispatcher method
      */
-    private Runnable createCallback(EventType eventType) {
+    private Object createCallback(EventType eventType) {
         return switch (eventType) {
-            case TICK_START -> dispatcher::fireTickStart;
-            case TICK_END -> dispatcher::fireTickEnd;
-            case RENDER -> () -> dispatcher.fireRender(0.0);
-            case WORLD_LOAD -> () -> dispatcher.fireWorldLoad("");
-            case WORLD_UNLOAD -> () -> dispatcher.fireWorldUnload("");
+            case TICK_START -> (Runnable) dispatcher::fireTickStart;
+            case TICK_END -> (Runnable) dispatcher::fireTickEnd;
+            case RENDER -> (Runnable) () -> dispatcher.fireRender(0.0);
+            case WORLD_LOAD -> (Consumer<Object>) receiver -> {
+                LiveInstanceDiscovery.captureServerInstance(receiver);
+                dispatcher.fireWorldLoad(WorldIdentityResolver.onWorldLoad(receiver));
+            };
+            case WORLD_UNLOAD -> (Consumer<Object>) receiver -> {
+                LiveInstanceDiscovery.captureServerInstance(receiver);
+                dispatcher.fireWorldUnload(WorldIdentityResolver.onWorldUnload(receiver));
+            };
         };
     }
 
     /**
      * Tick-end must observe the method after its body completed, so it uses
-     * the exit hook path introduced in v26.10-Alpha.6.
+     * the exit hook path introduced in v26.10-Alpha.6. World-load targets
+     * likewise use exit hooks so the level/server fields are fully populated
+     * when the world id is resolved (v26.10-Alpha.7).
      *
      * @param eventType the event type a target drives
      * @return true when the target must run at method exit
      */
     private static boolean usesExitHook(EventType eventType) {
-        return eventType == EventType.TICK_END;
+        return eventType == EventType.TICK_END || eventType == EventType.WORLD_LOAD;
+    }
+
+    /**
+     * World events receive the target instance so the loader can capture a
+     * dedicated server and resolve the live level dimension (v26.10-Alpha.7).
+     *
+     * @param eventType the event type a target drives
+     * @return true when the target uses a receiver-aware hook
+     */
+    private static boolean usesReceiverHook(EventType eventType) {
+        return eventType == EventType.WORLD_LOAD || eventType == EventType.WORLD_UNLOAD;
     }
 
     /**
@@ -194,6 +241,7 @@ public final class GameEventHookInstaller {
      * that {@link #uninstallAll()} can remove the exact same callback
      * instance from {@link MethodHookRegistry}.
      */
-    private record RegisteredHook(HookTarget target, Runnable callback, boolean exitHook) {
+    private record RegisteredHook(HookTarget target, Object callback,
+            boolean exitHook, boolean receiverHook) {
     }
 }

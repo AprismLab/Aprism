@@ -29,7 +29,7 @@ class GameEventProductionWiringTest {
     @Test
     void clientBootstrapInstallsHooksAndActivatesClientTickSide() throws Exception {
         AprismRuntime runtime = AprismRuntime.instance();
-        runtime.initialize(null, "v26.10-Alpha.6", "JE", "26.2");
+        runtime.initialize(null, "v26.10-Alpha.7", "JE", "26.2");
 
         runtime.bootstrapProduction(gameRoot, "client");
 
@@ -44,12 +44,14 @@ class GameEventProductionWiringTest {
                             .isEqualTo("net/minecraft/client/Minecraft");
                     assertThat(target.methodName()).isEqualTo("tick");
                 });
+        assertThat(runtime.getResourceReloadTrigger().getRegisteredTargets())
+                .hasSize(2);
     }
 
     @Test
     void serverBootstrapInstallsServerTickHooksAndActivatesServerSide() throws Exception {
         AprismRuntime runtime = AprismRuntime.instance();
-        runtime.initialize(null, "v26.10-Alpha.6", "JE", "26.2");
+        runtime.initialize(null, "v26.10-Alpha.7", "JE", "26.2");
 
         runtime.bootstrapProduction(gameRoot, "server");
 
@@ -58,18 +60,22 @@ class GameEventProductionWiringTest {
         assertThat(runtime.getTickSchedulerDriver().getActiveSide())
                 .isEqualTo(TickSide.SERVER);
         assertThat(runtime.getGameEventHookInstaller().getRegisteredTargets())
-                .hasSize(2)
+                .hasSize(4)
                 .allSatisfy(target -> {
                     assertThat(target.className())
                             .isEqualTo("net/minecraft/server/MinecraftServer");
-                    assertThat(target.methodName()).isEqualTo("tickServer");
-                });
+                })
+                .extracting(com.aprism.loader.gameevent.GameEventHookInstaller
+                        .HookTarget::methodName)
+                .containsExactly("tickServer", "tickServer", "createLevels", "stopServer");
+        assertThat(runtime.getResourceReloadTrigger().getRegisteredTargets())
+                .hasSize(1);
     }
 
     @Test
     void shutdownDetachesAndClearsEventWiring() throws Exception {
         AprismRuntime runtime = AprismRuntime.instance();
-        runtime.initialize(null, "v26.10-Alpha.6", "JE", "26.2");
+        runtime.initialize(null, "v26.10-Alpha.7", "JE", "26.2");
         runtime.bootstrapProduction(gameRoot, "client");
 
         runtime.shutdown();
@@ -81,5 +87,7 @@ class GameEventProductionWiringTest {
                 "net/minecraft/client/Minecraft")).isFalse();
         assertThat(com.aprism.loader.lowlevel.MethodHookRegistry.hasAnyHookForClass(
                 "net/minecraft/client/gui/Hud")).isFalse();
+        assertThat(com.aprism.loader.lowlevel.MethodHookRegistry.hasAnyHookForClass(
+                "net/minecraft/server/MinecraftServer")).isFalse();
     }
 }

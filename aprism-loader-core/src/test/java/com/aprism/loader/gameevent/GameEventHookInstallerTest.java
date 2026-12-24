@@ -187,16 +187,21 @@ class GameEventHookInstallerTest {
         @Test
         void worldLoadHookFiresWorldLoadEvent() {
             var target = new GameEventHookInstaller.HookTarget(
-                    "net/minecraft/server/level/ServerLevel", "load",
+                    "net/minecraft/server/MinecraftServer", "createLevels",
                     "()V", GameEventHookInstaller.EventType.WORLD_LOAD);
             installer.install(target);
+
+            assertThat(MethodHookRegistry.hasExitReceiverHook(
+                    "net/minecraft/server/MinecraftServer", "createLevels", "()V")).isTrue();
+            assertThat(MethodHookRegistry.hasHook(
+                    "net/minecraft/server/MinecraftServer", "createLevels", "()V")).isFalse();
 
             var received = new java.util.concurrent.atomic.AtomicReference<WorldLoadEvent>();
             eventBus.register(WorldLoadEvent.class, received::set);
 
             String key = MethodHookRegistry.hookKey(
-                    "net/minecraft/server/level/ServerLevel", "load", "()V");
-            MethodHookRegistry.fire(key);
+                    "net/minecraft/server/MinecraftServer", "createLevels", "()V");
+            MethodHookRegistry.fireExitWithReceiver(key, null);
 
             assertThat(received.get()).isNotNull();
         }
@@ -204,16 +209,21 @@ class GameEventHookInstallerTest {
         @Test
         void worldUnloadHookFiresWorldUnloadEvent() {
             var target = new GameEventHookInstaller.HookTarget(
-                    "net/minecraft/server/level/ServerLevel", "unload",
+                    "net/minecraft/server/MinecraftServer", "stopServer",
                     "()V", GameEventHookInstaller.EventType.WORLD_UNLOAD);
             installer.install(target);
+
+            assertThat(MethodHookRegistry.hasReceiverHook(
+                    "net/minecraft/server/MinecraftServer", "stopServer", "()V")).isTrue();
+            assertThat(MethodHookRegistry.hasHook(
+                    "net/minecraft/server/MinecraftServer", "stopServer", "()V")).isFalse();
 
             var received = new java.util.concurrent.atomic.AtomicReference<WorldUnloadEvent>();
             eventBus.register(WorldUnloadEvent.class, received::set);
 
             String key = MethodHookRegistry.hookKey(
-                    "net/minecraft/server/level/ServerLevel", "unload", "()V");
-            MethodHookRegistry.fire(key);
+                    "net/minecraft/server/MinecraftServer", "stopServer", "()V");
+            MethodHookRegistry.fireWithReceiver(key, null);
 
             assertThat(received.get()).isNotNull();
         }
@@ -255,6 +265,29 @@ class GameEventHookInstallerTest {
             MethodHookRegistry.fire(key);
 
             assertThat(received.get()).isNull();
+        }
+
+        @Test
+        void uninstallAllRemovesReceiverWorldHooks() {
+            var load = new GameEventHookInstaller.HookTarget(
+                    "net/minecraft/server/MinecraftServer", "createLevels",
+                    "()V", GameEventHookInstaller.EventType.WORLD_LOAD);
+            var unload = new GameEventHookInstaller.HookTarget(
+                    "net/minecraft/client/gui/Hud", "onDisconnected",
+                    "()V", GameEventHookInstaller.EventType.WORLD_UNLOAD);
+            installer.installAll(List.of(load, unload));
+
+            assertThat(MethodHookRegistry.hasExitReceiverHook(
+                    "net/minecraft/server/MinecraftServer", "createLevels", "()V")).isTrue();
+            assertThat(MethodHookRegistry.hasReceiverHook(
+                    "net/minecraft/client/gui/Hud", "onDisconnected", "()V")).isTrue();
+
+            installer.uninstallAll();
+
+            assertThat(MethodHookRegistry.hasExitReceiverHook(
+                    "net/minecraft/server/MinecraftServer", "createLevels", "()V")).isFalse();
+            assertThat(MethodHookRegistry.hasReceiverHook(
+                    "net/minecraft/client/gui/Hud", "onDisconnected", "()V")).isFalse();
         }
 
         @Test

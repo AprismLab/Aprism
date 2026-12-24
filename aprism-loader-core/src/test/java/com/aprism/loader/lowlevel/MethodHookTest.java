@@ -34,6 +34,11 @@ class MethodHookTest {
             return 42;
         }
 
+        public String receiverOrdered(String value) {
+            Probe.mark("body");
+            return value;
+        }
+
         public abstract static class AbstractTarget {
             public abstract void abstractMethod();
         }
@@ -198,6 +203,58 @@ class MethodHookTest {
 
         assertThat(result).isEqualTo(42);
         assertThat(Probe.events()).containsExactly("entry", "body", "exit");
+    }
+
+    @Test
+    void receiverHooksObserveThisAndPreserveReturnValue() throws Exception {
+        Probe.reset();
+        String descriptor = "(Ljava/lang/String;)Ljava/lang/String;";
+        java.util.concurrent.atomic.AtomicReference<Object> seen =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        MethodHookRegistry.registerReceiver(TARGET, "receiverOrdered", descriptor,
+                receiver -> {
+                    seen.set(receiver);
+                    Probe.mark("receiver-entry");
+                });
+        MethodHookRegistry.registerExitReceiver(TARGET, "receiverOrdered", descriptor,
+                receiver -> Probe.mark("receiver-exit"));
+
+        assertThat(MethodHookRegistry.hasReceiverHook(
+                TARGET, "receiverOrdered", descriptor)).isTrue();
+        assertThat(MethodHookRegistry.hasExitReceiverHook(
+                TARGET, "receiverOrdered", descriptor)).isTrue();
+        assertThat(MethodHookRegistry.hasAnyHookForClass(TARGET)).isTrue();
+
+        AprismClassTransformer transformer = new AprismClassTransformer();
+        byte[] hooked = transformer.transform(
+                getClass().getClassLoader(), TARGET, null, null, readClassBytes(TARGET));
+        assertThat(hooked).isNotNull();
+
+        ClassLoader child = new SingleClassLoader(
+                TARGET.replace('/', '.'), hooked, getClass().getClassLoader());
+        Class<?> loaded = child.loadClass(TARGET.replace('/', '.'));
+        Object instance = loaded.getDeclaredConstructor().newInstance();
+        Object result = loaded.getMethod("receiverOrdered", String.class)
+                .invoke(instance, "kept");
+
+        assertThat(result).isEqualTo("kept");
+        assertThat(seen.get()).isSameAs(instance);
+        assertThat(Probe.events()).containsExactly("receiver-entry", "body", "receiver-exit");
+    }
+
+    @Test
+    void receiverHookRegistrationAndClear() {
+        String descriptor = "()V";
+        assertThat(MethodHookRegistry.hasReceiverHook(TARGET, "x", descriptor)).isFalse();
+        MethodHookRegistry.registerReceiver(TARGET, "x", descriptor, receiver -> { });
+        MethodHookRegistry.registerExitReceiver(TARGET, "x", descriptor, receiver -> { });
+        assertThat(MethodHookRegistry.hasReceiverHook(TARGET, "x", descriptor)).isTrue();
+        assertThat(MethodHookRegistry.hasExitReceiverHook(TARGET, "x", descriptor)).isTrue();
+
+        MethodHookRegistry.clear();
+        assertThat(MethodHookRegistry.hasReceiverHook(TARGET, "x", descriptor)).isFalse();
+        assertThat(MethodHookRegistry.hasExitReceiverHook(TARGET, "x", descriptor)).isFalse();
+        assertThat(MethodHookRegistry.hasAnyHookForClass(TARGET)).isFalse();
     }
 
     @Test

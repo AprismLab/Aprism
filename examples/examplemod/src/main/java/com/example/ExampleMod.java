@@ -39,7 +39,8 @@ public final class ExampleMod implements IAprismMod {
         // v26.7-Alpha.5 live proof: a command bound into the live Brigadier
         // dispatcher when the integrated server exists.
         context.getCommandRegistration().register(new com.aprism.api.commands.CommandSpec(
-                "aprism_hello", "smoke proof command", (Runnable) () -> { }));
+                "aprism_hello", "smoke proof command",
+                (Runnable) () -> log.info("[ExampleMod] command aprism_hello executed")));
         log.info("[ExampleMod] registered command aprism_hello");
         // v26.7-Alpha.8 multi-content soak: 10 items + blocks registered
         for (int i = 1; i <= 10; i++) {
@@ -51,7 +52,8 @@ public final class ExampleMod implements IAprismMod {
             context.getBlockRegistry().register(bk, new com.aprism.api.registry.BlockContent(bk, 1.5f, 2.0f, i));
         }
         context.getCommandRegistration().register(new com.aprism.api.commands.CommandSpec(
-                "aprism_soak", "soak probe command", (Runnable) () -> { }));
+                "aprism_soak", "soak probe command",
+                (Runnable) () -> log.info("[ExampleMod] command aprism_soak executed")));
         log.info("[ExampleMod] soak content registered: 10 items, 5 blocks, 2 commands");
         // v26.10-Alpha.5: native context parity - key binding, packet channel,
         // resource-reload listener and mod-scoped settings from one context.
