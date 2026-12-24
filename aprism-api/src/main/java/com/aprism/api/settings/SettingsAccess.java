@@ -59,4 +59,12 @@ public interface SettingsAccess {
      * @return an auto-unsubscribing handle
      */
     AutoCloseable subscribe(Consumer<String> listener);
+
+    /**
+     * Requests immediate persistence of this mod's settings (v26.10-Alpha.5).
+     * Hosts without a persistence backing treat this as a no-op; the loader
+     * implementation writes the mod's settings file synchronously.
+     */
+    default void save() {
+    }
 }

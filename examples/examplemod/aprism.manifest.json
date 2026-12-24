@@ -9,9 +9,16 @@
     "main": ["com.example.ExampleMod"]
   },
   "mixins": [],
-  "depends": {"aprism": ">=26.8"},
+  "depends": {"aprism": ">=26.10-Alpha.5"},
   "platforms": {},
   "accessWidener": null,
   "provides": [],
-  "custom": {}
+  "custom": {
+    "aprism": {
+      "settings": {
+        "smokeGreeting": {"type": "string", "default": "hello", "label": "ExampleMod greeting"},
+        "smokeBanner": {"type": "boolean", "default": true, "label": "ExampleMod banner"}
+      }
+    }
+  }
 }

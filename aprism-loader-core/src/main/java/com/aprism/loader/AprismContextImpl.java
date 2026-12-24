@@ -1,6 +1,18 @@
 package com.aprism.loader;
 
 import com.aprism.api.commands.CommandRegistration;
+import com.aprism.api.keybinding.KeyBindingRegistry;
+import com.aprism.api.networking.NetworkRegistry;
+import com.aprism.api.registry.BlockContent;
+import com.aprism.api.registry.EntityContent;
+import com.aprism.api.registry.ItemContent;
+import com.aprism.api.registry.TypedRegistry;
+import com.aprism.api.resourcereload.ResourceReloadRegistry;
+import com.aprism.api.scheduler.TickScheduler;
+import com.aprism.api.settings.SettingsAccess;
+import com.aprism.loader.settings.ModSettings;
+import com.aprism.loader.settings.SettingsAccessImpl;
+import com.aprism.loader.settings.SettingsRegistry;
 import java.util.logging.Logger;
 
 import com.aprism.api.AprismContext;
@@ -23,6 +35,7 @@ public final class AprismContextImpl implements AprismContext {
     private final AprismRegistry registry;
     private final Logger logger;
     private final InterModComms interModComms;
+    private volatile SettingsAccess settingsAccess;
 
     /**
      * @param mod           the owning mod container
@@ -75,7 +88,55 @@ public final class AprismContextImpl implements AprismContext {
     }
 
     @Override
-    public com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.BlockContent> getBlockRegistry() {
+    public TypedRegistry<BlockContent> getBlockRegistry() {
         return AprismRuntime.instance().getGameRegistries().blocks();
+    }
+
+    @Override
+    public KeyBindingRegistry getKeyBindingRegistry() {
+        return AprismRuntime.instance().getKeyBindingRegistry();
+    }
+
+    @Override
+    public NetworkRegistry getNetworkRegistry() {
+        return AprismRuntime.instance().getNetworking();
+    }
+
+    @Override
+    public ResourceReloadRegistry getResourceReloadRegistry() {
+        return AprismRuntime.instance().getResourceReloadRegistry();
+    }
+
+    @Override
+    public TypedRegistry<EntityContent> getEntityRegistry() {
+        return AprismRuntime.instance().getGameRegistries().entities();
+    }
+
+    @Override
+    public SettingsAccess getSettings() {
+        SettingsAccess current = settingsAccess;
+        if (current == null) {
+            synchronized (this) {
+                current = settingsAccess;
+                if (current == null) {
+                    SettingsRegistry settingsRegistry = AprismRuntime.instance().getSettings();
+                    String modId = mod.getId();
+                    ModSettings modSettings = settingsRegistry.get(modId);
+                    if (modSettings == null) {
+                        throw new IllegalStateException(
+                                "No settings registered for mod '" + modId + "'");
+                    }
+                    current = new SettingsAccessImpl(modId, modSettings,
+                            () -> settingsRegistry.persist(modId));
+                    settingsAccess = current;
+                }
+            }
+        }
+        return current;
+    }
+
+    @Override
+    public TickScheduler getTickScheduler() {
+        return AprismRuntime.instance().getTickScheduler();
     }
 }

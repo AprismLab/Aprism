@@ -3,6 +3,7 @@ package com.aprism.loader.contentbind;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +53,23 @@ class KeyInputBindingInstallerTest {
         List<BindResult> results =
                 new KeyInputBindingInstaller(registryWithSpec()).bindAll();
         assertEquals("NO_CLIENT", results.get(0).refusal());
+    }
+
+    @Test
+    void deferredBindingWaitsForClientAndBinds() throws Exception {
+        KeyInputBindingInstaller installer =
+                new KeyInputBindingInstaller(registryWithSpec());
+
+        var completion = installer.bindWhenAvailable(5000);
+        assertFalse(completion.isDone());
+
+        net.minecraft.client.Minecraft.INSTANCE = new net.minecraft.client.Minecraft();
+        List<BindResult> results = completion.get(3, TimeUnit.SECONDS);
+        assertEquals(1, results.size());
+        assertTrue(results.get(0).ok(), "refusal=" + results.get(0).refusal());
+        var mappings = net.minecraft.client.Minecraft
+                .INSTANCE.options.snapshot();
+        assertEquals("aprism.test.open", mappings.get(0).name);
     }
 
     @Test

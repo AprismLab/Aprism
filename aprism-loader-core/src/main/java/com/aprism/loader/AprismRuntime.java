@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 
 import com.aprism.api.AprismContext;
@@ -122,6 +123,8 @@ public final class AprismRuntime {
     private EntryPointInvoker entryPointInvoker;
     private AprismClassTransformer transformer;
     private final Map<String, LoadedModContainer> mods = new LinkedHashMap<>();
+    /** One stable native context per loaded mod, reused across lifecycle phases (v26.10-Alpha.5). */
+    private final Map<String, AprismContext> modContexts = new ConcurrentHashMap<>();
     private final Map<String, LoadedBedrockModContainer> bedrockMods = new LinkedHashMap<>();
     private final Map<String, LoadedExtensionContainer> extensionContainers = new LinkedHashMap<>();
     private Path extensionTempDir;
@@ -289,6 +292,7 @@ public final class AprismRuntime {
         this.entryPointInvoker = new EntryPointInvoker(classLoader);
         this.extensionLoader = new ExtensionLoader(aprismVersion, mcEdit, mcVersion);
         this.mods.clear();
+        this.modContexts.clear();
         this.bedrockMods.clear();
         this.loadedExtensions.clear();
         this.extensionContainers.clear();
@@ -1319,6 +1323,7 @@ public final class AprismRuntime {
             loadReport.beginPhase2();
         }
         mods.clear();
+        modContexts.clear();
         for (ModContainer mc : ordered) {
             ModDiscoverer.DiscoveredMod dm = discoveredById.get(mc.getId());
             if (dm == null) {
@@ -1653,7 +1658,7 @@ public final class AprismRuntime {
             KeyInputBindingInstaller keyBinder =
                     new KeyInputBindingInstaller(keyBindingRegistry);
             keyBinder.setRemapProfile(mcProfile == McProfile.REMAPPED);
-            keyBinder.bindAll();
+            keyBinder.bindWhenAvailable(1800000L);
         } catch (Throwable t) {
             LOG.warning("Key binding failed: " + t);
         }
@@ -1830,6 +1835,19 @@ public final class AprismRuntime {
     }
 
     /**
+     * Returns the stable context for a loaded mod, creating it on first use.
+     * Reusing one context across every lifecycle phase keeps stateful services
+     * such as {@code SettingsAccess} change listeners alive (v26.10-Alpha.5).
+     *
+     * @param container the loaded mod container
+     * @return the mod-scoped context
+     */
+    private AprismContext contextFor(LoadedModContainer container) {
+        return modContexts.computeIfAbsent(container.getId(),
+                id -> new AprismContextImpl(container, eventBus, registry, interModComms));
+    }
+
+    /**
      * Invokes the entrypoint of a single mod for the given phase.
      *
      * @param container     the mod container
@@ -1877,7 +1895,7 @@ public final class AprismRuntime {
         if (entrypoints.isEmpty()) {
             return;
         }
-        AprismContext context = new AprismContextImpl(container, eventBus, registry, interModComms);
+        AprismContext context = contextFor(container);
         for (String className : entrypoints) {
             try {
                 Class<?> clazz = classLoader.loadClass(className);
@@ -2276,6 +2294,7 @@ public final class AprismRuntime {
         officialMappings = null;
         gameRoot = null;
         mods.clear();
+        modContexts.clear();
         bedrockMods.clear();
         loadedExtensions.clear();
         extensionContainers.clear();

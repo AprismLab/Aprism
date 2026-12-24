@@ -14,4 +14,8 @@ public class Minecraft {
     public static Minecraft getInstance() {
         return INSTANCE;
     }
+
+    public void execute(Runnable task) {
+        task.run();
+    }
 }

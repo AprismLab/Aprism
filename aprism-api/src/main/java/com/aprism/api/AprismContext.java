@@ -62,4 +62,64 @@ public interface AprismContext {
         throw new UnsupportedOperationException(
                 "getBlockRegistry not supported by this context implementation");
     }
+
+    /**
+     * @return the key-binding registry (v26.10-Alpha.5); registration is
+     *         accepted during the INIT registration window
+     */
+    default com.aprism.api.keybinding.KeyBindingRegistry getKeyBindingRegistry() {
+        throw new UnsupportedOperationException(
+                "getKeyBindingRegistry not supported by this context implementation");
+    }
+
+    /**
+     * @return the packet-channel registry (v26.10-Alpha.5)
+     */
+    default com.aprism.api.networking.NetworkRegistry getNetworkRegistry() {
+        throw new UnsupportedOperationException(
+                "getNetworkRegistry not supported by this context implementation");
+    }
+
+    /**
+     * @return the resource-reload listener registry (v26.10-Alpha.5);
+     *         registration is accepted during the INIT registration window
+     */
+    default com.aprism.api.resourcereload.ResourceReloadRegistry getResourceReloadRegistry() {
+        throw new UnsupportedOperationException(
+                "getResourceReloadRegistry not supported by this context implementation");
+    }
+
+    /**
+     * @return the typed entity content registry (v26.10-Alpha.5)
+     */
+    default com.aprism.api.registry.TypedRegistry<com.aprism.api.registry.EntityContent>
+            getEntityRegistry() {
+        throw new UnsupportedOperationException(
+                "getEntityRegistry not supported by this context implementation");
+    }
+
+    /**
+     * Returns this mod's typed settings access (v26.10-Alpha.5). The same
+     * access instance is returned on every call so change listeners survive
+     * across lifecycle phases. Call {@link com.aprism.api.settings.SettingsAccess#save()}
+     * to persist immediately instead of waiting for loader shutdown.
+     *
+     * @return the mod-scoped settings access
+     */
+    default com.aprism.api.settings.SettingsAccess getSettings() {
+        throw new UnsupportedOperationException(
+                "getSettings not supported by this context implementation");
+    }
+
+    /**
+     * Returns the tick-task scheduler (v26.10-Alpha.5). Tasks run only when
+     * the host drives the scheduler; callers on hosts without an attached
+     * tick driver must not assume wall-clock execution.
+     *
+     * @return the tick-task scheduler
+     */
+    default com.aprism.api.scheduler.TickScheduler getTickScheduler() {
+        throw new UnsupportedOperationException(
+                "getTickScheduler not supported by this context implementation");
+    }
 }

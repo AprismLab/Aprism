@@ -29,11 +29,23 @@ public final class SettingsAccessImpl implements SettingsAccess {
 
     private final String modId;
     private final ModSettings settings;
+    private final Runnable persistAction;
     private final List<Consumer<String>> listeners = new CopyOnWriteArrayList<>();
 
     public SettingsAccessImpl(String modId, ModSettings settings) {
+        this(modId, settings, null);
+    }
+
+    /**
+     * @param modId        the owning mod id
+     * @param settings     the mod settings store
+     * @param persistAction persistence hook invoked by {@link #save()}, or
+     *                      {@code null} when the host has no persistence
+     */
+    public SettingsAccessImpl(String modId, ModSettings settings, Runnable persistAction) {
         this.modId = Objects.requireNonNull(modId, "modId");
         this.settings = Objects.requireNonNull(settings, "settings");
+        this.persistAction = persistAction;
     }
 
     @Override
@@ -116,5 +128,12 @@ public final class SettingsAccessImpl implements SettingsAccess {
         Objects.requireNonNull(listener, "listener");
         listeners.add(listener);
         return () -> listeners.remove(listener);
+    }
+
+    @Override
+    public void save() {
+        if (persistAction != null) {
+            persistAction.run();
+        }
     }
 }

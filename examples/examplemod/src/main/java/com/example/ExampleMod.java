@@ -4,6 +4,9 @@ import java.util.logging.Logger;
 
 import com.aprism.api.AprismContext;
 import com.aprism.api.IAprismMod;
+import com.aprism.api.keybinding.KeyBindingSpec;
+import com.aprism.api.networking.PacketChannel;
+import com.aprism.api.settings.SettingsAccess;
 
 /**
  * The canonical example of an Aprism-native mod. Implements the required
@@ -45,6 +48,27 @@ public final class ExampleMod implements IAprismMod {
         context.getCommandRegistration().register(new com.aprism.api.commands.CommandSpec(
                 "aprism_soak", "soak probe command", (Runnable) () -> { }));
         log.info("[ExampleMod] soak content registered: 10 items, 5 blocks, 2 commands");
+        // v26.10-Alpha.5: native context parity - key binding, packet channel,
+        // resource-reload listener and mod-scoped settings from one context.
+        context.getKeyBindingRegistry().register(
+                new KeyBindingSpec("key.examplemod.smoke", "ExampleMod", 75));
+        PacketChannel channel = context.getNetworkRegistry()
+                .registerChannel(PacketChannel.of("examplemod:smoke"));
+        context.getResourceReloadRegistry().register(
+                () -> log.info("[ExampleMod] resource reload observed"));
+        SettingsAccess settings = context.getSettings();
+        settings.subscribe(changedKey ->
+                log.info("[ExampleMod] setting changed: " + changedKey));
+        settings.save();
+        log.info("[ExampleMod] settings persisted immediately");
+        log.info("[ExampleMod] native services registered: keyBindings="
+                + context.getKeyBindingRegistry().registeredKeyBindings().size()
+                + ", channel=" + channel.id()
+                + ", reloadListeners="
+                + context.getResourceReloadRegistry().registeredListeners().size()
+                + ", settings=" + settings.keys()
+                + ", smokeGreeting=" + settings.getString("smokeGreeting")
+                + ", smokeBanner=" + settings.getBool("smokeBanner"));
     }
 
     @Override
@@ -59,6 +83,10 @@ public final class ExampleMod implements IAprismMod {
 
     @Override
     public void onComplete(AprismContext context) {
-        context.getLogger().info("[ExampleMod] onComplete");
+        context.getLogger().info("[ExampleMod] onComplete: keyBindings="
+                + context.getKeyBindingRegistry().registeredKeyBindings().size()
+                + ", channelRegistered="
+                + context.getNetworkRegistry().isChannelRegistered("examplemod:smoke")
+                + ", settingsKeys=" + context.getSettings().keys().size());
     }
 }

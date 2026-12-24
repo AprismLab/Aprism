@@ -5,6 +5,7 @@ import java.lang.reflect.Constructor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.Logger;
 
 import com.aprism.api.keybinding.KeyBindingRegistry;
@@ -136,6 +137,83 @@ public final class KeyInputBindingInstaller {
         long ok = results.stream().filter(BindResult::ok).count();
         LOG.info("Key binding: " + ok + "/" + results.size() + " bound");
         return results;
+    }
+
+    /**
+     * Binds immediately when the live client is available, otherwise polls
+     * fail-safely until it exists or {@code timeoutMs} elapses (v26.10-Alpha.5).
+     * The bind task is dispatched through {@code Minecraft#execute(Runnable)}
+     * so the key-mapping array is mutated on the client thread.
+     *
+     * @param timeoutMs maximum wait in milliseconds; non-positive means one
+     *                  immediate attempt
+     * @return completion with the bind results, or an empty list on timeout
+     */
+    public CompletableFuture<List<BindResult>> bindWhenAvailable(long timeoutMs) {
+        CompletableFuture<List<BindResult>> completion = new CompletableFuture<>();
+        if (remapProfile) {
+            completion.complete(bindAll());
+            return completion;
+        }
+        if (tryBindNow(completion)) {
+            return completion;
+        }
+        if (timeoutMs <= 0) {
+            completion.complete(bindAll());
+            return completion;
+        }
+        Thread poller = new Thread(() -> {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                if (tryBindNow(completion)) {
+                    return;
+                }
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException ignored) {
+                    completion.complete(List.of());
+                    return;
+                }
+            }
+            LOG.info("Deferred key binding gave up after " + timeoutMs + " ms");
+            completion.complete(List.of());
+        }, "aprism-keybinding-bind");
+        poller.setDaemon(true);
+        poller.start();
+        return completion;
+    }
+
+    private boolean tryBindNow(CompletableFuture<List<BindResult>> completion) {
+        if (!discoverClient()) {
+            return false;
+        }
+        Object client = minecraftInstance;
+        try {
+            Object options = client.getClass().getField("options").get(client);
+            if (options == null) {
+                return false; // client still constructing
+            }
+            Runnable bindTask = () -> {
+                try {
+                    completion.complete(bindAll());
+                } catch (RuntimeException e) {
+                    completion.completeExceptionally(e);
+                }
+            };
+            try {
+                java.lang.reflect.Method execute =
+                        client.getClass().getMethod("execute", Runnable.class);
+                execute.invoke(client, bindTask);
+            } catch (NoSuchMethodException e) {
+                bindTask.run();
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                LOG.warning("Could not schedule key binding on client thread: " + e);
+                bindTask.run();
+            }
+            return true;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
     }
 // GitHub@NDBlockConnect | BlockConnect@StarsailsClover
 

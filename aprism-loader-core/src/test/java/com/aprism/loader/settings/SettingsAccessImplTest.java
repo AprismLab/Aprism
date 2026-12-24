@@ -83,4 +83,15 @@ class SettingsAccessImplTest {
         SettingsAccessImpl a = new SettingsAccessImpl("mymod", settingsWithDeclarations());
         assertTrue(a.keys().contains("level") && a.keys().contains("mode") && a.keys().contains("flag"));
     }
+
+    @Test
+    void saveDelegatesToPersistenceHook() {
+        AtomicInteger saves = new AtomicInteger();
+        SettingsAccessImpl a = new SettingsAccessImpl("mymod", settingsWithDeclarations(),
+                saves::incrementAndGet);
+        a.save();
+        a.save();
+        assertEquals(2, saves.get());
+        assertDoesNotThrow(() -> new SettingsAccessImpl("mymod", settingsWithDeclarations()).save());
+    }
 }

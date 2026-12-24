@@ -22,6 +22,7 @@ public final class RecordingMod implements IAprismMod {
     private static final List<String> GLOBAL_PHASES = Collections.synchronizedList(new ArrayList<>());
 
     private final List<String> phases = new ArrayList<>();
+    private final List<AprismContext> contexts = new ArrayList<>();
     private AprismContext context;
 
     /**
@@ -42,6 +43,7 @@ public final class RecordingMod implements IAprismMod {
     @Override
     public void onPreInitialize(AprismContext context) {
         this.context = context;
+        contexts.add(context);
         phases.add("PREINIT");
         GLOBAL_PHASES.add("PREINIT:" + context.getMod().getId());
     }
@@ -49,6 +51,7 @@ public final class RecordingMod implements IAprismMod {
     @Override
     public void onInitialize(AprismContext context) {
         this.context = context;
+        contexts.add(context);
         phases.add("INIT");
         GLOBAL_PHASES.add("INIT:" + context.getMod().getId());
     }
@@ -56,6 +59,7 @@ public final class RecordingMod implements IAprismMod {
     @Override
     public void onSetup(AprismContext context) {
         this.context = context;
+        contexts.add(context);
         phases.add("SETUP");
         GLOBAL_PHASES.add("SETUP:" + context.getMod().getId());
     }
@@ -63,6 +67,7 @@ public final class RecordingMod implements IAprismMod {
     @Override
     public void onComplete(AprismContext context) {
         this.context = context;
+        contexts.add(context);
         phases.add("COMPLETE");
         GLOBAL_PHASES.add("COMPLETE:" + context.getMod().getId());
     }
@@ -80,5 +85,12 @@ public final class RecordingMod implements IAprismMod {
      */
     public AprismContext getContext() {
         return context;
+    }
+
+    /**
+     * @return every context passed to a lifecycle callback, in call order
+     */
+    public List<AprismContext> getContexts() {
+        return List.copyOf(contexts);
     }
 }

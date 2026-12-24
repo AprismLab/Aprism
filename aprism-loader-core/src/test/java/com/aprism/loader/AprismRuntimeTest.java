@@ -363,6 +363,33 @@ class AprismRuntimeTest {
         }
 
         @Test
+        void contextReusedAcrossPhasesAndExposesNativeServices() throws Exception {
+            writeAje(gameRoot.resolve("mods").resolve("alpha.aje"), "alpha", "1.0.0",
+                    RECORDING_MOD_CLASS, null);
+
+            AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
+            AprismRuntime.instance().invokeEntrypoints(AprismPhase.PREINIT);
+            AprismRuntime.instance().invokeEntrypoints(AprismPhase.INIT);
+
+            RecordingMod mod = (RecordingMod) AprismRuntime.instance()
+                    .getMod("alpha").getInstance();
+            assertThat(mod.getContexts()).hasSize(2);
+            var context = mod.getContexts().get(0);
+            assertThat(mod.getContexts().get(1)).isSameAs(context);
+            var runtime = AprismRuntime.instance();
+            assertThat(context.getKeyBindingRegistry()).isSameAs(runtime.getKeyBindingRegistry());
+            assertThat(context.getNetworkRegistry()).isSameAs(runtime.getNetworking());
+            assertThat(context.getResourceReloadRegistry())
+                    .isSameAs(runtime.getResourceReloadRegistry());
+            assertThat(context.getEntityRegistry())
+                    .isSameAs(runtime.getGameRegistries().entities());
+            assertThat(context.getTickScheduler()).isSameAs(runtime.getTickScheduler());
+            assertThat(context.getSettings()).isNotNull().isSameAs(context.getSettings());
+            assertThat(context.getItemRegistry()).isSameAs(runtime.getGameRegistries().items());
+            assertThat(context.getBlockRegistry()).isSameAs(runtime.getGameRegistries().blocks());
+        }
+
+        @Test
         void noEntrypointModSkipsInvocation() throws Exception {
             // Mod with no entrypoints: load succeeds, but no phase invoked
             writeAje(gameRoot.resolve("mods").resolve("silent.aje"), "silent", "1.0.0",
