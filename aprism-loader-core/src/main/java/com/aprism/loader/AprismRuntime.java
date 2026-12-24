@@ -56,6 +56,7 @@ import com.aprism.loader.resourcereload.ResourceReloadTrigger;
 import com.aprism.loader.resourcereload.ResourceReloadWiring;
 import com.aprism.loader.scheduler.TickSchedulerImpl;
 import com.aprism.loader.scheduler.TickSchedulerDriver;
+import com.aprism.loader.networking.AprismNetworkBridge;
 import com.aprism.loader.networking.NetworkingRegistry;
 import com.aprism.loader.networking.NetworkTransportInstaller;
 import com.aprism.loader.rendering.RenderingRegistry;
@@ -192,6 +193,8 @@ public final class AprismRuntime {
     private boolean resourceReloadWiringInstalled;
     /** Live production command binder poller, stopped on shutdown (v26.10-Alpha.7). */
     private com.aprism.loader.contentbind.BrigadierCommandBinder productionCommandBinder;
+    /** Production network bridge over Minecraft custom payload (v26.10-Alpha.8). */
+    private AprismNetworkBridge productionNetworkBridge;
 
     private String aprismVersion;
     private String mcEdit;
@@ -348,6 +351,13 @@ public final class AprismRuntime {
         // is blocked by JPMS for java.* packages).
         AprismMixinBootstrap.setInstrumentation(instrumentation);
         AprismMixinBootstrap.bootstrap(classLoader);
+        // v26.10-Alpha.8: register the core payload handler Mixin config before
+        // Minecraft networking listener classes load.
+        try {
+            AprismMixinBootstrap.offerMixinConfig("aprism-core.mixins.json");
+        } catch (Throwable t) {
+            LOG.warning("Failed to offer core mixin config: " + t);
+        }
         // v26.2-Alpha.6 hardening: mirror key lifecycle events into the
         // structured facility so the crash report's log tail is actionable.
         this.logging.getLogger("runtime").info("Aprism runtime initialized: "
@@ -1522,6 +1532,9 @@ public final class AprismRuntime {
         // v26.10-Alpha.7: resource-reload hooks must likewise be registered
         // before Minecraft's reload methods are first transformed.
         installProductionResourceReloadHooks(publishedSide);
+        // v26.10-Alpha.8: activate the custom-payload network bridge before
+        // any Minecraft networking listener is loaded.
+        installProductionNetworkBridge(publishedSide);
         // v26.10-Alpha.1: vanilla freezes BuiltInRegistries inside
         // Bootstrap.bootStrap() (after Items/Blocks initialization). Mods must
         // get their common lifecycle and live content binding BEFORE that
@@ -1791,6 +1804,30 @@ public final class AprismRuntime {
         resourceReloadWiringInstalled = true;
         LOG.info("Production resource-reload hooks installed: side=" + side
                 + ", count=" + resourceReloadTrigger.getRegisteredTargets().size());
+    }
+
+    /**
+     * Creates and activates the production custom-payload network bridge
+     * (v26.10-Alpha.8). The bridge itself loads no Minecraft classes during
+     * premain; the core Mixins call into the active bridge when packets arrive.
+     *
+     * @param side the normalized distribution side
+     */
+    private void installProductionNetworkBridge(String side) {
+        try {
+            if (productionNetworkBridge != null) {
+                productionNetworkBridge.shutdown();
+            }
+            AprismNetworkBridge bridge =
+                    new AprismNetworkBridge(networkingRegistry, side);
+            AprismNetworkBridge.activate(bridge);
+            bridge.attach(networkTransportInstaller, eventBus);
+            productionNetworkBridge = bridge;
+            LOG.info("Production network bridge installed: side=" + side
+                    + ", protocol=" + bridge.getProtocolVersion());
+        } catch (Throwable t) {
+            LOG.warning("Production network bridge installation failed: " + t);
+        }
     }
 
     /**
@@ -2448,6 +2485,11 @@ public final class AprismRuntime {
         }
         // v26.3-Alpha.2: clear the typed game-content registries.
         gameRegistries.clear();
+        // v26.10-Alpha.8: shut down the network bridge and detach its transport.
+        if (productionNetworkBridge != null) {
+            productionNetworkBridge.shutdown();
+            productionNetworkBridge = null;
+        }
         // v26.5-Alpha.8: detach network transport installer.
         networkTransportInstaller = null;
         // v26.3-Alpha.3: clear the networking registry (channels, listeners,

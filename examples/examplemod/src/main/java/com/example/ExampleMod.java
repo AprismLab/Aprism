@@ -1,5 +1,7 @@
 package com.example;
 
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Logger;
 
@@ -9,6 +11,8 @@ import com.aprism.api.gameevent.GameTickEvent;
 import com.aprism.api.gameevent.WorldLoadEvent;
 import com.aprism.api.gameevent.WorldUnloadEvent;
 import com.aprism.api.keybinding.KeyBindingSpec;
+import com.aprism.api.networking.NetworkDirection;
+import com.aprism.api.networking.NetworkPacket;
 import com.aprism.api.networking.PacketChannel;
 import com.aprism.api.scheduler.TickSide;
 import com.aprism.api.settings.SettingsAccess;
@@ -61,6 +65,21 @@ public final class ExampleMod implements IAprismMod {
                 new KeyBindingSpec("key.examplemod.smoke", "ExampleMod", 75));
         PacketChannel channel = context.getNetworkRegistry()
                 .registerChannel(PacketChannel.of("examplemod:smoke"));
+        // v26.10-Alpha.8 live proof: C2S arrives on the server listener and is
+        // echoed back S2C on the same channel.
+        context.getNetworkRegistry().addListener("examplemod:smoke",
+                (packet, direction) -> {
+                    String text = new String(packet.payload(), StandardCharsets.UTF_8);
+                    log.info("[ExampleMod] network received channel=" + packet.channelId()
+                            + " direction=" + direction + " payload=" + text);
+                    if (direction == NetworkDirection.CLIENT_TO_SERVER) {
+                        boolean replySent = context.getNetworkRegistry().send(
+                                new NetworkPacket(channel,
+                                        ("echo:" + text).getBytes(StandardCharsets.UTF_8)),
+                                NetworkDirection.SERVER_TO_CLIENT);
+                        log.info("[ExampleMod] network S2C reply accepted=" + replySent);
+                    }
+                });
         context.getResourceReloadRegistry().register(
                 () -> log.info("[ExampleMod] resource reload observed"));
         SettingsAccess settings = context.getSettings();
@@ -80,12 +99,27 @@ public final class ExampleMod implements IAprismMod {
         // drive a repeating task through the attached tick scheduler.
         AtomicLong tickStarts = new AtomicLong();
         AtomicLong tickEnds = new AtomicLong();
+        AtomicBoolean worldLoaded = new AtomicBoolean(false);
+        AtomicLong networkTicks = new AtomicLong();
+        AtomicBoolean networkProbeSent = new AtomicBoolean(false);
         context.getEventBus().register(GameTickEvent.class, event -> {
             if (event.getStage() == GameTickEvent.Stage.START) {
                 long count = tickStarts.incrementAndGet();
                 if (count <= 3 || count % 100 == 0) {
                     log.info("[ExampleMod] GameTickEvent START #" + count
                             + " tick=" + event.getTickNumber());
+                }
+                if (worldLoaded.get()
+                        && "client".equalsIgnoreCase(System.getProperty("aprism.side"))
+                        && !networkProbeSent.get()) {
+                    long n = networkTicks.incrementAndGet();
+                    if (n >= 100 && networkProbeSent.compareAndSet(false, true)) {
+                        boolean accepted = context.getNetworkRegistry().send(
+                                new NetworkPacket(channel,
+                                        "hello-from-client".getBytes(StandardCharsets.UTF_8)),
+                                NetworkDirection.CLIENT_TO_SERVER);
+                        log.info("[ExampleMod] network C2S send accepted=" + accepted);
+                    }
                 }
             } else {
                 long count = tickEnds.incrementAndGet();
@@ -95,10 +129,18 @@ public final class ExampleMod implements IAprismMod {
                 }
             }
         });
-        context.getEventBus().register(WorldLoadEvent.class, event ->
-                log.info("[ExampleMod] WorldLoadEvent worldId='" + event.getWorldId() + "'"));
-        context.getEventBus().register(WorldUnloadEvent.class, event ->
-                log.info("[ExampleMod] WorldUnloadEvent worldId='" + event.getWorldId() + "'"));
+        context.getEventBus().register(WorldLoadEvent.class, event -> {
+            worldLoaded.set(true);
+            networkTicks.set(0);
+            networkProbeSent.set(false);
+            log.info("[ExampleMod] WorldLoadEvent worldId='" + event.getWorldId() + "'");
+        });
+        context.getEventBus().register(WorldUnloadEvent.class, event -> {
+            worldLoaded.set(false);
+            networkTicks.set(0);
+            networkProbeSent.set(false);
+            log.info("[ExampleMod] WorldUnloadEvent worldId='" + event.getWorldId() + "'");
+        });
         TickSide side = "server".equalsIgnoreCase(System.getProperty("aprism.side"))
                 ? TickSide.SERVER : TickSide.CLIENT;
         AtomicLong scheduledFires = new AtomicLong();

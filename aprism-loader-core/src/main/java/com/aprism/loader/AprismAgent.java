@@ -89,6 +89,10 @@ public final class AprismAgent {
     private static void initialize(Instrumentation inst, String args) {
         retainedInstrumentation = inst;
         Map<String, String> kv = parseArgs(args);
+        String sideArg = kv.get("side");
+        if (sideArg != null && !sideArg.isBlank()) {
+            System.setProperty("aprism.side", sideArg.trim().toLowerCase(java.util.Locale.ROOT));
+        }
         // OPEN-3 (closed in v26.0): announce the agent's presence so that
         // companion loaders (e.g. AprismPrismate) can detect a mutually
         // exclusive Aprism agent in the same JVM and refuse to boot cleanly.

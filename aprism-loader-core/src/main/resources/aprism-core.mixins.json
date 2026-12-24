@@ -1,0 +1,14 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.aprism.loader.networking.mixin",
+  "mixins": [
+    "ServerCommonPacketListenerMixin"
+  ],
+  "client": [
+    "ClientCommonPacketListenerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

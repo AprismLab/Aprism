@@ -105,6 +105,7 @@ public final class AprismClassTransformer implements ClassFileTransformer {
         byte[] bytes = applyRegisteredTransformations(className, classfileBuffer);
         bytes = applyMixins(className, bytes);
         bytes = applyAccessWideners(className, bytes);
+        bytes = applyPayloadCodecBridge(className, bytes);
         bytes = applyMethodHooks(className, bytes);
         // v26.9-Alpha.8 diagnostic: when the harness dump directory is
         // configured, write the post-transform bytes so we can prove from
@@ -288,6 +289,69 @@ public final class AprismClassTransformer implements ClassFileTransformer {
         }
     }
 
+
+    /**
+     * Rewrites the vanilla custom-payload codec factory call in the two
+     * custom-payload packet static initializers so the codec map includes
+     * Aprism's {@code aprism:net} payload type (v26.10-Alpha.8). Only the
+     * official 26.x packet class names are targeted; other profiles pass
+     * through unchanged and the network bridge fails closed.
+     *
+     * @param className the slashed class name
+     * @param bytes     the bytecode to transform
+     * @return transformed bytes, or the original on any failure
+     */
+    private byte[] applyPayloadCodecBridge(String className, byte[] bytes) {
+        if (!"net/minecraft/network/protocol/common/ServerboundCustomPayloadPacket"
+                .equals(className)
+                && !"net/minecraft/network/protocol/common/ClientboundCustomPayloadPacket"
+                .equals(className)) {
+            return bytes;
+        }
+        try {
+            ClassReader reader = new ClassReader(bytes);
+            ClassWriter writer = new ClassWriter(reader, 0);
+            ClassVisitor visitor = new ClassVisitor(Opcodes.ASM9, writer) {
+                @Override
+                public MethodVisitor visitMethod(int access, String name,
+                        String descriptor, String signature, String[] exceptions) {
+                    MethodVisitor mv = super.visitMethod(access, name, descriptor,
+                            signature, exceptions);
+                    return new MethodVisitor(Opcodes.ASM9, mv) {
+                        @Override
+                        public void visitMethodInsn(int opcode, String owner,
+                                String name, String descriptor, boolean isInterface) {
+                            if (opcode == Opcodes.INVOKESTATIC
+                                    && "net/minecraft/network/protocol/common/custom/CustomPacketPayload"
+                                            .equals(owner)
+                                    && "codec".equals(name)
+                                    && "(Lnet/minecraft/network/protocol/common/custom/CustomPacketPayload$FallbackProvider;Ljava/util/List;)Lnet/minecraft/network/codec/StreamCodec;"
+                                            .equals(descriptor)) {
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                                        "com/aprism/loader/networking/AprismPayloadCodec",
+                                        "wrapCodec",
+                                        "(Ljava/lang/Object;Ljava/util/List;)Ljava/lang/Object;",
+                                        false);
+                                super.visitTypeInsn(Opcodes.CHECKCAST,
+                                        "net/minecraft/network/codec/StreamCodec");
+                                return;
+                            }
+                            super.visitMethodInsn(opcode, owner, name, descriptor,
+                                    isInterface);
+                        }
+                    };
+                }
+            };
+            reader.accept(visitor, 0);
+            byte[] out = writer.toByteArray();
+            noteHookTrace(className, "payload codec bridge pass produced "
+                    + out.length + " bytes");
+            return out;
+        } catch (Exception e) {
+            reportHookFailure(className, e);
+            return bytes;
+        }
+    }
 
     /**
      * Applies registered programmatic method hooks (v26.1-Alpha.8 lower-level
