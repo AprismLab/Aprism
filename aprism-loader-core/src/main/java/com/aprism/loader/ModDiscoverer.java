@@ -150,6 +150,32 @@ public final class ModDiscoverer {
             String loaderFolder) {
     }
 
+    /**
+     * A mod archive whose manifest could not be read or parsed.
+     *
+     * @param path      the archive path
+     * @param loaderKey the loader key for the folder that contained it
+     * @param id        best-effort unit id (file stem)
+     * @param message   human-readable failure description
+     */
+    public record DiscoveryFailure(Path path, String loaderKey, String id, String message) {
+    }
+
+    /**
+     * Result of a discovery pass: valid mods plus per-archive failures. A
+     * malformed archive is isolated into {@code failures} and never aborts the
+     * scan of the remaining folder entries.
+     *
+     * @param mods     discovered valid mods
+     * @param failures per-archive manifest/read failures
+     */
+    public record DiscoveryResult(List<DiscoveredMod> mods, List<DiscoveryFailure> failures) {
+        public DiscoveryResult {
+            mods = List.copyOf(mods);
+            failures = List.copyOf(failures);
+        }
+    }
+
     private final ManifestParser parser = new ManifestParser();
 
     /**
@@ -161,12 +187,23 @@ public final class ModDiscoverer {
      * @return the list of discovered mods
      */
     public List<DiscoveredMod> discover(Path modsDir) {
+        DiscoveryResult result = discoverResult(modsDir);
+        logFailures(result.failures());
+        return new ArrayList<>(result.mods());
+    }
+
+    /**
+     * Single-directory discovery retaining per-archive failures.
+     *
+     * @param modsDir the mods directory
+     * @return discovered mods and failures
+     */
+    public DiscoveryResult discoverResult(Path modsDir) {
         List<DiscoveredMod> out = new ArrayList<>();
-        if (!Files.isDirectory(modsDir)) {
-            return out;
-        }
-        scanFolder(modsDir, APRISM_NATIVE, out);
-        return out;
+        List<DiscoveryFailure> failures = new ArrayList<>();
+        scanFolder(modsDir, APRISM_NATIVE, out, failures);
+        out.sort((a, b) -> a.path().compareTo(b.path()));
+        return new DiscoveryResult(out, failures);
     }
 
     /**
@@ -183,17 +220,33 @@ public final class ModDiscoverer {
      * @return the discovered mods, sorted by loader key then path
      */
     public List<DiscoveredMod> discoverAll(Path gameRoot, Map<String, String> loaderFolders) {
+        DiscoveryResult result = discoverAllResult(gameRoot, loaderFolders);
+        logFailures(result.failures());
+        return new ArrayList<>(result.mods());
+    }
+
+    /**
+     * Full per-loader scan retaining per-archive failures. The runtime uses
+     * this entry point so broken manifests become FAILED entries in the load
+     * report instead of silently disappearing.
+     *
+     * @param gameRoot      the game instance root
+     * @param loaderFolders registered loader-support folders (may be empty)
+     * @return discovered mods and failures
+     */
+    public DiscoveryResult discoverAllResult(Path gameRoot, Map<String, String> loaderFolders) {
         List<DiscoveredMod> out = new ArrayList<>();
+        List<DiscoveryFailure> failures = new ArrayList<>();
 
         // Phase 1: always scan Aprism native mods/ folder
         Path nativeDir = gameRoot.resolve("mods");
-        scanFolder(nativeDir, APRISM_NATIVE, out);
+        scanFolder(nativeDir, APRISM_NATIVE, out, failures);
 
         // Phase 2: scan each registered loader folder
         if (loaderFolders != null) {
             for (Map.Entry<String, String> entry : loaderFolders.entrySet()) {
                 Path dir = gameRoot.resolve(entry.getValue());
-                scanFolder(dir, entry.getKey(), out);
+                scanFolder(dir, entry.getKey(), out, failures);
             }
         }
 
@@ -204,15 +257,16 @@ public final class ModDiscoverer {
             }
             return a.path().compareTo(b.path());
         });
-        return out;
+        return new DiscoveryResult(out, failures);
     }
 
-    private void scanFolder(Path dir, String loaderKey, List<DiscoveredMod> out) {
+    private void scanFolder(Path dir, String loaderKey, List<DiscoveredMod> out,
+            List<DiscoveryFailure> failures) {
         if (!Files.isDirectory(dir)) {
             return;
         }
         try (Stream<Path> stream = Files.list(dir)) {
-            stream.sorted().forEach(file -> parseFile(file, loaderKey, dir, out));
+            stream.sorted().forEach(file -> parseFile(file, loaderKey, dir, out, failures));
         } catch (IOException e) {
             throw new RuntimeException("Failed to scan mods directory: " + dir, e);
         }
@@ -220,21 +274,31 @@ public final class ModDiscoverer {
 
     /**
      * Parses a single candidate file and appends it to the results if it is a
-     * recognized mod archive.
+     * recognized mod archive. A malformed archive is recorded as a failure
+     * and does not abort the scan.
      *
      * @param file       the candidate file
      * @param loaderKey  the loader key for this folder
      * @param folder     the folder being scanned
      * @param out        the accumulator for discovered mods
+     * @param failures   the accumulator for per-archive failures
      */
-    private void parseFile(Path file, String loaderKey, Path folder, List<DiscoveredMod> out) {
-        String name = file.getFileName().toString().toLowerCase();
+    private void parseFile(Path file, String loaderKey, Path folder,
+            List<DiscoveredMod> out, List<DiscoveryFailure> failures) {
+        String fileName = file.getFileName().toString();
+        String name = fileName.toLowerCase();
+        String fallbackId = fileName.contains(".")
+                ? fileName.substring(0, fileName.lastIndexOf('.'))
+                : fileName;
         try {
             if (name.endsWith(".aje")) {
                 AprismManifest m = readAjeManifest(file);
                 if (m != null) {
                     out.add(new DiscoveredMod(file, m, ModFormat.AJE, loaderKey,
                             folder.getFileName().toString()));
+                } else {
+                    failures.add(new DiscoveryFailure(file, loaderKey, fallbackId,
+                            "missing aprism.manifest.json"));
                 }
             } else if (name.endsWith(".litemod")) {
                 AprismManifest m = parser.tryParseLiteLoaderManifest(file).orElse(null);
@@ -259,26 +323,43 @@ public final class ModDiscoverer {
                 }
             }
         } catch (Exception e) {
-            throw new RuntimeException("Failed to parse mod: " + file, e);
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            String detail = cause.getMessage() != null && !cause.getMessage().isBlank()
+                    ? cause.getClass().getSimpleName() + ": " + cause.getMessage()
+                    : cause.getClass().getSimpleName();
+            if (name.endsWith(".aje")) {
+                detail = "aprism.manifest.json: " + detail;
+            }
+            failures.add(new DiscoveryFailure(file, loaderKey, fallbackId, detail));
         }
     }
 
     /**
      * Reads the {@code aprism.manifest.json} from the root of a {@code .aje}
-     * zip archive.
+     * zip archive. Missing entry returns {@code null}; unreadable archives and
+     * malformed manifests propagate to the caller so they can be reported.
      *
      * @param ajeFile the .aje archive path
-     * @return the parsed manifest, or {@code null} if absent or unreadable
+     * @return the parsed manifest, or {@code null} if the entry is absent
+     * @throws IOException            if the archive cannot be opened
+     * @throws ManifestParseException if the manifest cannot be parsed
      */
-    private AprismManifest readAjeManifest(Path ajeFile) {
+    private AprismManifest readAjeManifest(Path ajeFile)
+            throws IOException, ManifestParseException {
         try (FileSystem fs = FileSystems.newFileSystem(ajeFile, (ClassLoader) null)) {
             Path entry = fs.getPath("aprism.manifest.json");
             if (Files.exists(entry)) {
                 return parser.parse(entry);
             }
             return null;
-        } catch (IOException | ManifestParseException e) {
-            return null;
+        }
+    }
+
+    private static void logFailures(List<DiscoveryFailure> failures) {
+        for (DiscoveryFailure failure : failures) {
+            java.util.logging.Logger.getLogger("aprism.loader").warning(
+                    "Skipping unreadable mod archive " + failure.path().getFileName()
+                            + ": " + failure.message());
         }
     }
 

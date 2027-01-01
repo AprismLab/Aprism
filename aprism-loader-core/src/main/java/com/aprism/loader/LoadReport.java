@@ -12,9 +12,10 @@ import java.util.List;
  * not.
  *
  * <p>A mod or extension failure is isolated: it is recorded here and in the
- * log, but does not abort the rest of the boot. Dependency-resolution
- * failures remain fatal (they abort the load) because they indicate an
- * inconsistent mod set rather than a single broken mod.
+ * log, but does not abort the rest of the boot. This includes malformed
+ * manifests, unresolved mod dependencies (missing dependency, version
+ * conflict, or cycle), registration failures, and entrypoint exceptions.
+ * Only errors that make the loader state itself unusable remain fatal.
  *
  * <p>The report is rendered by {@link #toSummary(String)} into a plain-text
  * block suitable for the game log and for the crash-report directory.
@@ -79,6 +80,30 @@ public final class LoadReport {
      */
     public void recordFailure(String kind, String id, String version, long durationMs, String failure) {
         entries.add(new Entry(kind, id, version, Entry.Status.FAILED, durationMs, failure));
+    }
+
+    /**
+     * Marks an already-recorded unit as failed after a later lifecycle failure
+     * (for example an entrypoint throwing during initialization). The original
+     * load duration is preserved; when no entry exists yet a zero-duration
+     * FAILED entry is appended.
+     *
+     * @param kind    {@code "extension"} or {@code "mod"}
+     * @param id      the unit id
+     * @param version the unit version (may be {@code null})
+     * @param failure a short human-readable failure description
+     */
+    public void markFailed(String kind, String id, String version, String failure) {
+        for (int i = entries.size() - 1; i >= 0; i--) {
+            Entry existing = entries.get(i);
+            if (existing.kind().equals(kind) && existing.id().equals(id)) {
+                entries.set(i, new Entry(kind, id,
+                        version != null ? version : existing.version(),
+                        Entry.Status.FAILED, existing.durationMs(), failure));
+                return;
+            }
+        }
+        recordFailure(kind, id, version, 0, failure);
     }
 
     /** @return all recorded entries, in load order */

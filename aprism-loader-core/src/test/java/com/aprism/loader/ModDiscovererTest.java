@@ -81,6 +81,22 @@ class ModDiscovererTest {
             assertThat(mods.get(0).manifest().id()).isEqualTo("alpha");
             assertThat(mods.get(1).manifest().id()).isEqualTo("zeta");
         }
+
+        @Test
+        void malformedAjeIsReportedAsDiscoveryFailureAndSkipped() throws IOException {
+            writeAje(gameRoot.resolve("mods").resolve("good.aje"), "good", "1.0.0");
+            Path broken = gameRoot.resolve("mods").resolve("broken.aje");
+            writeZip(broken, "aprism.manifest.json", "{ not valid json");
+
+            ModDiscoverer.DiscoveryResult result =
+                    discoverer.discoverAllResult(gameRoot, Map.of());
+
+            assertThat(result.mods()).extracting(dm -> dm.manifest().id())
+                    .containsExactly("good");
+            assertThat(result.failures()).hasSize(1);
+            assertThat(result.failures().get(0).id()).isEqualTo("broken");
+            assertThat(result.failures().get(0).message()).contains("manifest");
+        }
     }
 
     @Nested

@@ -34,6 +34,20 @@ public final class DependencyResolver {
     }
 
     /**
+     * Result of a lenient dependency resolution: the loadable subset in
+     * dependency order plus one failure message per isolated mod id.
+     *
+     * @param ordered  containers that can be loaded
+     * @param failures mod id -> human-readable dependency failure
+     */
+    public record ResolutionResult(List<ModContainer> ordered, Map<String, String> failures) {
+        public ResolutionResult {
+            ordered = List.copyOf(ordered);
+            failures = Map.copyOf(failures);
+        }
+    }
+
+    /**
      * Resolves the load order for the given manifests.
      *
      * @param manifests the manifests to resolve
@@ -113,6 +127,140 @@ public final class DependencyResolver {
             result.add(new SimpleModContainer(byId.get(id)));
         }
         return result;
+    }
+
+    /**
+     * Resolves as much of the mod set as possible without aborting the load.
+     * A mod with a missing dependency, an unsatisfied version range, or an
+     * unsatisfied environment dependency is isolated into {@code failures};
+     * dependents of a failed mod are then isolated in the same way. Remaining
+     * mods caught in a dependency cycle are isolated together. The loadable
+     * remainder is returned in dependency order.
+     *
+     * @param manifests   the manifests to resolve
+     * @param environment environment-provided ids mapped to their versions
+     * @return loadable ordered containers plus per-mod failure messages
+     */
+    public ResolutionResult resolveLenient(Collection<AprismManifest> manifests,
+            Map<String, String> environment) {
+        Map<String, AprismManifest> active = new LinkedHashMap<>();
+        Map<String, String> failures = new LinkedHashMap<>();
+        for (AprismManifest m : manifests) {
+            if (active.putIfAbsent(m.id(), m) != null) {
+                failures.putIfAbsent(m.id(), "Duplicate mod id: " + m.id());
+            }
+        }
+        for (String duplicateId : failures.keySet()) {
+            active.remove(duplicateId);
+        }
+        Map<String, String> env = environment == null ? Map.of() : environment;
+
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            List<String> newlyFailed = new ArrayList<>();
+            for (AprismManifest m : active.values()) {
+                String failure = dependencyFailure(m, active, env);
+                if (failure != null) {
+                    failures.put(m.id(), failure);
+                    newlyFailed.add(m.id());
+                }
+            }
+            for (String id : newlyFailed) {
+                active.remove(id);
+                changed = true;
+            }
+        }
+
+        List<DependencyEdge> edges = new ArrayList<>();
+        for (AprismManifest m : active.values()) {
+            if (m.depends() == null) {
+                continue;
+            }
+            for (Map.Entry<String, String> dep : m.depends().entrySet()) {
+                if (!env.containsKey(dep.getKey())) {
+                    edges.add(new DependencyEdge(m.id(), dep.getKey(), dep.getValue()));
+                }
+            }
+        }
+
+        List<String> ordered = new ArrayList<>(active.size());
+        Map<String, Integer> inDegree = new LinkedHashMap<>();
+        Map<String, List<String>> adj = new LinkedHashMap<>();
+        for (String id : active.keySet()) {
+            inDegree.put(id, 0);
+            adj.put(id, new ArrayList<>());
+        }
+        for (DependencyEdge e : edges) {
+            if (!adj.containsKey(e.to())) {
+                continue;
+            }
+            adj.get(e.to()).add(e.from());
+            inDegree.merge(e.from(), 1, Integer::sum);
+        }
+        Deque<String> queue = new ArrayDeque<>();
+        for (Map.Entry<String, Integer> en : inDegree.entrySet()) {
+            if (en.getValue() == 0) {
+                queue.add(en.getKey());
+            }
+        }
+        while (!queue.isEmpty()) {
+            String id = queue.poll();
+            ordered.add(id);
+            for (String next : adj.get(id)) {
+                int remaining = inDegree.merge(next, -1, Integer::sum);
+                if (remaining == 0) {
+                    queue.add(next);
+                }
+            }
+        }
+        if (ordered.size() != active.size()) {
+            List<String> cyclic = new ArrayList<>();
+            for (String id : active.keySet()) {
+                if (!ordered.contains(id)) {
+                    cyclic.add(id);
+                }
+            }
+            java.util.Collections.sort(cyclic);
+            String message = "Dependency cycle detected among mods: " + String.join(", ", cyclic);
+            for (String id : cyclic) {
+                failures.put(id, message);
+            }
+        }
+
+        List<ModContainer> result = new ArrayList<>(ordered.size());
+        for (String id : ordered) {
+            result.add(new SimpleModContainer(active.get(id)));
+        }
+        return new ResolutionResult(result, failures);
+    }
+
+    private String dependencyFailure(AprismManifest m, Map<String, AprismManifest> active,
+            Map<String, String> environment) {
+        if (m.depends() == null) {
+            return null;
+        }
+        for (Map.Entry<String, String> dep : m.depends().entrySet()) {
+            String depId = dep.getKey();
+            String depRange = dep.getValue();
+            if (environment.containsKey(depId)) {
+                String envVersion = environment.get(depId);
+                if (!rangeSatisfies(envVersion, depRange)) {
+                    return "Mod " + m.id() + " requires environment " + depId + " "
+                            + depRange + " but found " + envVersion;
+                }
+                continue;
+            }
+            AprismManifest target = active.get(depId);
+            if (target == null) {
+                return "Mod " + m.id() + " requires missing dependency " + depId;
+            }
+            if (!rangeSatisfies(target.version(), depRange)) {
+                return "Mod " + m.id() + " requires " + depId + " " + depRange
+                        + " but found " + target.version();
+            }
+        }
+        return null;
     }
 
     /**

@@ -76,12 +76,18 @@ class LoadIsolationTest {
 
         LoadReport report = runtime.getLoadReport();
         assertThat(report).isNotNull();
-        // Both mods registered successfully during load (isolation happens at
-        // entrypoint dispatch, not registration), so both are OK entries.
-        assertThat(report.okCount()).isEqualTo(2);
+        // Entrypoint failures are isolated and reclassified from OK to FAILED
+        // in the final report (v26.10-Alpha.9).
+        assertThat(report.okCount()).isEqualTo(1);
+        assertThat(report.failureCount()).isEqualTo(1);
         assertThat(report.entries())
-                .extracting(LoadReport.Entry::id)
-                .containsExactlyInAnyOrder("goodmod", "badmod");
+                .extracting(LoadReport.Entry::id, LoadReport.Entry::status)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple("goodmod", LoadReport.Entry.Status.OK),
+                        org.assertj.core.groups.Tuple.tuple("badmod", LoadReport.Entry.Status.FAILED));
+        assertThat(report.failures().get(0).failure())
+                .containsIgnoringCase("init")
+                .contains("deliberately fails onInitialize");
     }
 
     @Test
@@ -107,6 +113,45 @@ class LoadIsolationTest {
         assertThat(report).isNotNull();
         assertThat(report.okCount()).isEqualTo(0);
         assertThat(report.failureCount()).isEqualTo(0);
+    }
+
+    @Test
+    void malformedManifestIsIsolatedAndReported() throws Exception {
+        writeAje(gameRoot.resolve("mods/goodmod.aje"), "goodmod", "1.0.0", RECORDING_MOD);
+        Path broken = gameRoot.resolve("mods/broken.aje");
+        Files.createDirectories(broken.getParent());
+        writeZip(broken, "aprism.manifest.json", "{ not valid json");
+
+        AprismRuntime runtime = AprismRuntime.instance();
+        runtime.initialize(null, "26.0.0", "JE", "26.2");
+        runtime.bootstrapProduction(gameRoot, null);
+
+        assertThat(runtime.getMod("goodmod")).isNotNull();
+        LoadReport report = runtime.getLoadReport();
+        assertThat(report.okCount()).isEqualTo(1);
+        assertThat(report.failureCount()).isEqualTo(1);
+        assertThat(report.failures().get(0).id()).isEqualTo("broken");
+        assertThat(report.failures().get(0).failure()).startsWith("manifest:");
+    }
+
+    @Test
+    void entrypointFailureIsReflectedInModListAndStatusFile() throws Exception {
+        writeAje(gameRoot.resolve("mods/goodmod.aje"), "goodmod", "1.0.0", RECORDING_MOD);
+        writeAje(gameRoot.resolve("mods/badmod.aje"), "badmod", "1.0.0", THROWING_MOD);
+
+        AprismRuntime runtime = AprismRuntime.instance();
+        runtime.initialize(null, "26.0.0", "JE", "26.2");
+        runtime.bootstrapProduction(gameRoot, null);
+
+        assertThat(runtime.getModList().get("badmod").orElseThrow().state())
+                .isEqualTo(com.aprism.loader.modmenu.ModListState.FAILED);
+        assertThat(runtime.getModList().get("goodmod").orElseThrow().state())
+                .isEqualTo(com.aprism.loader.modmenu.ModListState.LOADED);
+        String statusJson = Files.readString(gameRoot.resolve("aprism-status.json"));
+        assertThat(statusJson).contains("\"id\": \"badmod\"");
+        assertThat(statusJson).contains("\"state\": \"FAILED\"");
+        assertThat(statusJson).contains("\"failure\": \"INIT:");
+        assertThat(statusJson).contains("deliberately fails onInitialize");
     }
 
     // ----- fixture helpers -----

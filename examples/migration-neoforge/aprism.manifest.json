@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "migrationneoforge",
+  "version": "1.0.0",
+  "displayName": "NeoForge-Style Migration Sample",
+  "description": "Minimal Aprism mod shaped like a NeoForge @Mod: deferred registrations, setup-phase command, event-bus listeners.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.example.migration.neoforge.NeoForgeStyleMod"]
+  },
+  "mixins": [],
+  "depends": {"aprism": ">=26.10-Alpha.9"},
+  "platforms": {},
+  "accessWidener": null,
+  "provides": [],
+  "custom": {}
+}

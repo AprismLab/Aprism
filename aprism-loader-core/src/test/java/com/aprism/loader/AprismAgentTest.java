@@ -146,9 +146,10 @@ class AprismAgentTest {
     }
 
     @Test
-    void premainWithUnresolvableDependencyDoesNotThrowAndWritesCrashReport() throws Exception {
-        // A mod that depends on a missing mod makes dependency resolution fail
-        // inside bootstrapProduction; the agent must swallow the failure.
+    void premainWithUnresolvableDependencyIsolatesAndReportsWithoutCrash() throws Exception {
+        // A mod that depends on a missing mod is isolated during dependency
+        // resolution (v26.10-Alpha.9): the agent does not crash, no crash
+        // report is written, and the failure appears in the status file.
         writeAjeWithDepends(gameRoot.resolve("mods").resolve("broken.aje"), "broken", "1.0.0",
                 "com.aprism.loader.testmods.RecordingMod",
                 "\"missing-mod\":\">=1.0.0\"");
@@ -158,24 +159,18 @@ class AprismAgentTest {
                         + gameRoot.toString().replace('\\', '/'),
                 fakeInstrumentation());
 
-        // No exception propagated out of premain; a crash report was written.
         Path crashDir = gameRoot.resolve("aprism-crashes");
-        assertThat(crashDir).exists();
-        assertThat(Files.list(crashDir).count())
-                .as("A crash report should be written on bootstrap failure")
-                .isGreaterThanOrEqualTo(1);
-
-        // v26.2-Alpha.6 hardening: the crash report embeds the failure cause
-        // and the recent structured-log tail so a failed boot is actionable.
-        try (var crashFiles = Files.list(crashDir)) {
-            Path report = crashFiles.findFirst().orElseThrow();
-            String content = Files.readString(report);
-            assertThat(content).contains("Aprism Loader crash report");
-            assertThat(content).contains("Cause");
-            assertThat(content)
-                    .as("the report embeds the recent structured-log tail")
-                    .contains("Recent log");
-        }
+        assertThat(crashDir).doesNotExist();
+        assertThat(AprismRuntime.instance().getLoadReport().failures())
+                .anySatisfy(entry -> {
+                    assertThat(entry.id()).isEqualTo("broken");
+                    assertThat(entry.failure()).contains("missing dependency");
+                    assertThat(entry.failure()).contains("missing-mod");
+                });
+        String statusJson = Files.readString(gameRoot.resolve("aprism-status.json"));
+        assertThat(statusJson).contains("\"id\": \"broken\"");
+        assertThat(statusJson).contains("\"state\": \"FAILED\"");
+        assertThat(statusJson).contains("missing dependency");
     }
 
     private static void writeAje(Path ajeFile, String id, String version,

@@ -1,6 +1,7 @@
 package com.aprism.loader;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
@@ -152,40 +153,71 @@ class AprismRuntimeTest {
         }
 
         @Test
-        void missingDependencyAbortsLoad() throws IOException {
+        void missingDependencyIsolatedAndReported() throws IOException {
             writeAje(gameRoot.resolve("mods").resolve("a.aje"), "a", "1.0.0",
                     RECORDING_MOD_CLASS, java.util.Map.of("b", "*"));
+            writeAje(gameRoot.resolve("mods").resolve("good.aje"), "good", "1.0.0",
+                    RECORDING_MOD_CLASS, null);
 
-            assertThatThrownBy(() ->
-                    AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
-                    .hasMessageContaining("missing dependency")
-                    .hasMessageContaining("b");
+            AprismRuntime runtime = AprismRuntime.instance();
+            assertThatCode(() ->
+                    runtime.performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
+                    .doesNotThrowAnyException();
+
+            assertThat(runtime.getMod("a")).isNull();
+            assertThat(runtime.getMod("good")).isNotNull();
+            assertThat(runtime.getLoadReport().failures())
+                    .anySatisfy(e -> {
+                        assertThat(e.id()).isEqualTo("a");
+                        assertThat(e.failure()).contains("missing dependency");
+                        assertThat(e.failure()).contains("b");
+                    });
         }
 
         @Test
-        void circularDependencyAbortsLoad() throws IOException {
+        void circularDependencyIsolatedAndReported() throws IOException {
             writeAje(gameRoot.resolve("mods").resolve("a.aje"), "a", "1.0.0",
                     RECORDING_MOD_CLASS, java.util.Map.of("b", "*"));
             writeAje(gameRoot.resolve("mods").resolve("b.aje"), "b", "1.0.0",
                     RECORDING_MOD_CLASS, java.util.Map.of("a", "*"));
+            writeAje(gameRoot.resolve("mods").resolve("good.aje"), "good", "1.0.0",
+                    RECORDING_MOD_CLASS, null);
 
-            assertThatThrownBy(() ->
-                    AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
-                    .hasMessageContaining("cycle");
+            AprismRuntime runtime = AprismRuntime.instance();
+            assertThatCode(() ->
+                    runtime.performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
+                    .doesNotThrowAnyException();
+
+            assertThat(runtime.getMod("a")).isNull();
+            assertThat(runtime.getMod("b")).isNull();
+            assertThat(runtime.getMod("good")).isNotNull();
+            assertThat(runtime.getLoadReport().failures())
+                    .extracting(LoadReport.Entry::failure)
+                    .anySatisfy(msg -> assertThat(msg).containsIgnoringCase("cycle"));
         }
 
         @Test
-        void versionConflictAbortsLoad() throws IOException {
+        void versionConflictIsolatedAndReported() throws IOException {
             writeAje(gameRoot.resolve("mods").resolve("a.aje"), "a", "1.0.0",
                     RECORDING_MOD_CLASS, java.util.Map.of("b", "2.0.0"));
             writeAje(gameRoot.resolve("mods").resolve("b.aje"), "b", "1.0.0",
                     RECORDING_MOD_CLASS, null);
 
-            assertThatThrownBy(() ->
-                    AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
-                    .hasMessageContaining("requires")
-                    .hasMessageContaining("b")
-                    .hasMessageContaining("2.0.0");
+            AprismRuntime runtime = AprismRuntime.instance();
+            assertThatCode(() ->
+                    runtime.performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
+                    .doesNotThrowAnyException();
+
+            assertThat(runtime.getMod("a")).isNull();
+            // b itself is valid and continues loading independently.
+            assertThat(runtime.getMod("b")).isNotNull();
+            assertThat(runtime.getLoadReport().failures())
+                    .anySatisfy(e -> {
+                        assertThat(e.id()).isEqualTo("a");
+                        assertThat(e.failure()).contains("requires");
+                        assertThat(e.failure()).contains("b");
+                        assertThat(e.failure()).contains("2.0.0");
+                    });
         }
 
         @Test
@@ -204,14 +236,21 @@ class AprismRuntimeTest {
         }
 
         @Test
-        void aprismEnvironmentIdVersionMismatchAborts() throws IOException {
+        void aprismEnvironmentIdVersionMismatchIsIsolated() throws IOException {
             writeAje(gameRoot.resolve("mods").resolve("a.aje"), "a", "1.0.0",
                     RECORDING_MOD_CLASS, java.util.Map.of("aprism", ">=99.0"));
 
-            assertThatThrownBy(() ->
-                    AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
-                    .hasMessageContaining("requires")
-                    .hasMessageContaining("aprism");
+            AprismRuntime runtime = AprismRuntime.instance();
+            assertThatCode(() ->
+                    runtime.performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
+                    .doesNotThrowAnyException();
+            assertThat(runtime.getMod("a")).isNull();
+            assertThat(runtime.getLoadReport().failures())
+                    .extracting(LoadReport.Entry::failure)
+                    .anySatisfy(msg -> {
+                        assertThat(msg).contains("requires");
+                        assertThat(msg).contains("aprism");
+                    });
         }
     }
 
@@ -240,11 +279,18 @@ class AprismRuntimeTest {
                     "fabric.mod.json", fabricModJson("modernmod", "1.0.0",
                             java.util.Map.of("fabricloader", ">=0.20.0")));
 
-            assertThatThrownBy(() ->
-                    AprismRuntime.instance().performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
-                    .hasMessageContaining("requires")
-                    .hasMessageContaining("fabricloader")
-                    .hasMessageContaining("0.19.3");
+            AprismRuntime runtime = AprismRuntime.instance();
+            assertThatCode(() ->
+                    runtime.performLoad(gameRoot, gameRoot.resolve("aprism-extensions")))
+                    .doesNotThrowAnyException();
+            assertThat(runtime.getMod("modernmod")).isNull();
+            assertThat(runtime.getLoadReport().failures())
+                    .extracting(LoadReport.Entry::failure)
+                    .anySatisfy(msg -> {
+                        assertThat(msg).contains("requires");
+                        assertThat(msg).contains("fabricloader");
+                        assertThat(msg).contains("0.19.3");
+                    });
         }
     }
 

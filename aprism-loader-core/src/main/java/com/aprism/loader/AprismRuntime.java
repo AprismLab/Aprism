@@ -129,6 +129,8 @@ public final class AprismRuntime {
     private final Map<String, LoadedModContainer> mods = new LinkedHashMap<>();
     /** One stable native context per loaded mod, reused across lifecycle phases (v26.10-Alpha.5). */
     private final Map<String, AprismContext> modContexts = new ConcurrentHashMap<>();
+    /** Mods isolated after an entrypoint failure; skipped in all later phases (v26.10-Alpha.9). */
+    private final java.util.Set<String> failedMods = ConcurrentHashMap.newKeySet();
     private final Map<String, LoadedBedrockModContainer> bedrockMods = new LinkedHashMap<>();
     private final Map<String, LoadedExtensionContainer> extensionContainers = new LinkedHashMap<>();
     private Path extensionTempDir;
@@ -307,6 +309,7 @@ public final class AprismRuntime {
         this.extensionLoader = new ExtensionLoader(aprismVersion, mcEdit, mcVersion);
         this.mods.clear();
         this.modContexts.clear();
+        this.failedMods.clear();
         this.bedrockMods.clear();
         this.loadedExtensions.clear();
         this.extensionContainers.clear();
@@ -855,12 +858,25 @@ public final class AprismRuntime {
         }
         if (loadReport != null) {
             for (LoadReport.Entry entry : loadReport.failures()) {
-                if (!entries.containsKey(entry.id())) {
+                String failure = entry.failure() == null ? "" : entry.failure();
+                ModListEntry loaded = entries.get(entry.id());
+                if (loaded != null) {
+                    entries.put(entry.id(), new ModListEntry(
+                            loaded.id(),
+                            loaded.version(),
+                            loaded.displayName(),
+                            failure,
+                            entry.kind(),
+                            loaded.loaderKey(),
+                            loaded.source(),
+                            loaded.depends(),
+                            ModListState.FAILED));
+                } else {
                     entries.put(entry.id(), new ModListEntry(
                             entry.id(),
                             entry.version() == null ? "" : entry.version(),
                             entry.id(),
-                            entry.failure() == null ? "" : entry.failure(),
+                            failure,
                             entry.kind(),
                             "unknown",
                             "",
@@ -1276,22 +1292,26 @@ public final class AprismRuntime {
      * extensions installed.
      *
      * <p>Mods are loaded in dependency order: a mod's dependencies are always
-     * added to the classloader before it. Missing dependencies, version
-     * conflicts, and dependency cycles abort the load with
-     * {@link DependencyResolutionException}.
+     * added to the classloader before it. Malformed manifests and dependency
+     * failures (missing dependency, version conflicts, cycles) are isolated
+     * per mod and recorded as FAILED in the load report; the loadable subset
+     * continues booting.
      *
      * @param gameRoot the game instance root (contains {@code mods/},
      *                 {@code fabric-mods/}, etc.)
-     * @throws DependencyResolutionException if dependencies cannot be resolved
+     * @throws DependencyResolutionException retained for source compatibility;
+     *         dependency failures are now isolated per mod
      */
     public void loadMods(Path gameRoot) throws DependencyResolutionException {
         ensureInitialized();
+        failedMods.clear();
         Map<String, String> loaderFolders = extensionLoader != null
                 ? extensionLoader.getLoaderFolders()
                 : Map.of();
-
-        ModDiscoverer discoverer = new ModDiscoverer();
-        List<ModDiscoverer.DiscoveredMod> discovered = discoverer.discoverAll(gameRoot, loaderFolders);
+        ModDiscoverer.DiscoveryResult discovery =
+                new ModDiscoverer().discoverAllResult(gameRoot, loaderFolders);
+        List<ModDiscoverer.DiscoveredMod> discovered =
+                new ArrayList<>(discovery.mods());
 
         // GitHub@NDBlockConnect | BlockConnect@StarsailsClover
         //
@@ -1307,10 +1327,21 @@ public final class AprismRuntime {
                     && ModDiscoverer.isFabricModJar(dm.path()));
         }
 
+        if (loadReport == null) {
+            loadReport = new LoadReport();
+        }
+        loadReport.beginPhase2();
+        for (ModDiscoverer.DiscoveryFailure failure : discovery.failures()) {
+            LOG.warning("Mod archive " + failure.path().getFileName()
+                    + " failed manifest discovery; skipping it: " + failure.message());
+            loadReport.recordFailure("mod", failure.id(), null, 0,
+                    "manifest: " + failure.message());
+        }
+
         // Index discovered mods by id for lookup after dependency sort
         Map<String, ModDiscoverer.DiscoveredMod> discoveredById = new LinkedHashMap<>();
         for (ModDiscoverer.DiscoveredMod dm : discovered) {
-            discoveredById.put(dm.manifest().id(), dm);
+            discoveredById.putIfAbsent(dm.manifest().id(), dm);
         }
 
         // Resolve dependencies: validates versions, detects cycles, returns ids in load order.
@@ -1333,16 +1364,21 @@ public final class AprismRuntime {
             environment.put("aprism", ExtensionLoader.normalizeAprismVersion(aprismVersion));
         }
         DependencyResolver resolver = new DependencyResolver();
-        List<ModContainer> ordered = resolver.resolve(
-                discovered.stream().map(ModDiscoverer.DiscoveredMod::manifest).toList(),
-                environment);
+        DependencyResolver.ResolutionResult resolution =
+                resolver.resolveLenient(discovered.stream()
+                        .map(ModDiscoverer.DiscoveredMod::manifest).toList(), environment);
+        for (Map.Entry<String, String> failure : resolution.failures().entrySet()) {
+            ModDiscoverer.DiscoveredMod dm = discoveredById.get(failure.getKey());
+            String version = dm == null ? null : dm.manifest().version();
+            LOG.warning("Mod " + failure.getKey()
+                    + " failed dependency resolution; skipping it: " + failure.getValue());
+            loadReport.recordFailure("mod", failure.getKey(), version, 0, failure.getValue());
+        }
+        List<ModContainer> ordered = resolution.ordered();
 
         // Register to classloader in dependency order. A single mod that
         // fails to register is isolated (logged + reported) so one broken mod
         // cannot abort the whole boot.
-        if (loadReport != null) {
-            loadReport.beginPhase2();
-        }
         mods.clear();
         modContexts.clear();
         for (ModContainer mc : ordered) {
@@ -1718,6 +1754,12 @@ public final class AprismRuntime {
             LOG.info("Dispatching side phase: " + sidePhase);
             invokeEntrypoints(sidePhase);
         }
+        // v26.10-Alpha.9: entrypoint failures change a unit from LOADED to
+        // FAILED. Rebuild the mod list and republish the status file so the
+        // machine-readable report matches the final lifecycle outcome.
+        rebuildModList();
+        StatusPublisher.publish(gameRoot, StatusPublisher.buildSnapshot(
+                aprismVersion, mcEdit, mcVersion, "LOADED", modListRegistry, loadReport));
         // Emit the startup load report (timing + per-unit outcomes) so
         // launcher users can see exactly what loaded and what failed.
         LOG.info("\n" + loadReport.toSummary(aprismVersion));
@@ -2001,6 +2043,10 @@ public final class AprismRuntime {
             return;
         }
         for (LoadedModContainer container : mods.values()) {
+            if (failedMods.contains(container.getId())) {
+                LOG.fine("Skipping failed mod " + container.getId() + " in phase " + phase);
+                continue;
+            }
             invokeModEntrypoint(container, entrypointKey, phase);
         }
     }
@@ -2094,17 +2140,31 @@ public final class AprismRuntime {
                 if (container.getInstance() == null) {
                     container.setInstance(instance);
                 }
-            } catch (ReflectiveOperationException e) {
-                throw new RuntimeException("Failed to invoke entrypoint " + className
-                        + " for mod " + container.getId() + " in phase " + phase, e);
-            } catch (RuntimeException e) {
-                // A mod throwing during its own entrypoint is isolated so it
-                // cannot abort the lifecycle of the remaining mods.
-                LOG.warning("Mod " + container.getId() + " threw in phase " + phase
-                        + "; skipping its remaining entrypoints: " + e);
+            } catch (Throwable t) {
+                if (t instanceof VirtualMachineError && !(t instanceof StackOverflowError)) {
+                    throw (VirtualMachineError) t;
+                }
+                String cause = rootFailureMessage(t);
+                LOG.warning("Mod " + container.getId() + " failed in phase " + phase
+                        + "; isolating it and skipping remaining phases: " + cause);
+                failedMods.add(container.getId());
+                if (loadReport != null) {
+                    loadReport.markFailed("mod", container.getId(),
+                            container.getVersion(), phase + ": " + cause);
+                }
                 break;
             }
         }
+    }
+
+    private static String rootFailureMessage(Throwable t) {
+        Throwable root = t;
+        if (t instanceof java.lang.reflect.InvocationTargetException
+                && ((java.lang.reflect.InvocationTargetException) t).getTargetException() != null) {
+            root = ((java.lang.reflect.InvocationTargetException) t).getTargetException();
+        }
+        String message = root.getMessage();
+        return root.getClass().getName() + (message == null || message.isBlank() ? "" : ": " + message);
     }
 
     /**
@@ -2466,6 +2526,7 @@ public final class AprismRuntime {
         gameRoot = null;
         mods.clear();
         modContexts.clear();
+        failedMods.clear();
         bedrockMods.clear();
         loadedExtensions.clear();
         extensionContainers.clear();

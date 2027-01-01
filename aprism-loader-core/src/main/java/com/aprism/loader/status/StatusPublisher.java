@@ -46,7 +46,9 @@ import com.google.gson.GsonBuilder;
  *   "failureCount": 0,
  *   "units": [
  *     {"kind": "mod", "id": "examplemod", "version": "1.0.0",
- *      "loaderKey": "", "state": "LOADED", "durationMs": 12}
+ *      "loaderKey": "", "state": "LOADED", "durationMs": 12},
+ *     {"kind": "mod", "id": "brokenmod", "version": "1.0.0",
+ *      "loaderKey": "aprism", "state": "FAILED", "failure": "..."}
  *   ]
  * }
  * }</pre>
@@ -111,16 +113,25 @@ public final class StatusPublisher {
                 }
             }
         }
-        // Enrich durations from the load report when available.
+        // Enrich durations (and failure reasons) from the load report when available.
         if (report != null) {
             Map<String, Long> durationByUnit = new LinkedHashMap<>();
+            Map<String, String> failureByUnit = new LinkedHashMap<>();
             for (LoadReport.Entry entry : report.entries()) {
                 durationByUnit.put(entry.kind() + ":" + entry.id(), entry.durationMs());
+                if (entry.failure() != null && !entry.failure().isBlank()) {
+                    failureByUnit.put(entry.kind() + ":" + entry.id(), entry.failure());
+                }
             }
             for (Map<String, Object> unit : units) {
-                Long duration = durationByUnit.get(unit.get("kind") + ":" + unit.get("id"));
+                String key = unit.get("kind") + ":" + unit.get("id");
+                Long duration = durationByUnit.get(key);
                 if (duration != null) {
                     unit.put("durationMs", duration);
+                }
+                String failure = failureByUnit.get(key);
+                if (failure != null) {
+                    unit.put("failure", failure);
                 }
             }
         }

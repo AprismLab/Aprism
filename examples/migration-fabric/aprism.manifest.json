@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "migrationfabric",
+  "version": "1.0.0",
+  "displayName": "Fabric-Style Migration Sample",
+  "description": "Minimal Aprism mod shaped like a Fabric ModInitializer: one item, one world-load listener, one tick counter.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.example.migration.fabric.FabricStyleMod"]
+  },
+  "mixins": [],
+  "depends": {"aprism": ">=26.10-Alpha.9"},
+  "platforms": {},
+  "accessWidener": null,
+  "provides": [],
+  "custom": {}
+}

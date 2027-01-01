@@ -1,0 +1,13 @@
+plugins {
+    id 'java-library'
+    id 'com.aprism.packaging'
+}
+
+dependencies {
+    compileOnly project(':aprism-api')
+}
+
+aprismPackaging {
+    manifestFile = 'aprism.manifest.json'
+    aprismBaseline = 'v26.10-Alpha.9'
+}
