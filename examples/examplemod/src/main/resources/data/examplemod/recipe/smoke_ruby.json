@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "minecraft:cobblestone"
+  ],
+  "result": {
+    "id": "aprism:smoke_ruby",
+    "count": 1
+  }
+}

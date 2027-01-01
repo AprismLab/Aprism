@@ -1,7 +1,7 @@
 # Aprism Mod Developer Guide (Java Edition)
 
 > Document 08 | Aprism Loader documentation set
-> Applies to: `v26.10` (Minecraft Java Edition 26.2)
+> Applies to: `v26.11-Alpha.1` (Minecraft Java Edition 26.2)
 > Author: AprismLab@StarsailsClover
 
 ## 1. Scope
@@ -16,15 +16,15 @@ It describes what the current loader actually implements and verifies:
 - packaging with `com.aprism.packaging`;
 - failure isolation and the machine-readable load status.
 
-It does **not** describe translating existing Fabric/Forge/NeoForge jars into Aprism mods. Aprism does not translate jars in v26.10; the cross-loader extension surface is a separate, frozen workstream. To bring a mod over, port it to the API in this guide and recompile it.
+It does **not** describe translating existing Fabric/Forge/NeoForge jars into Aprism mods. Aprism does not translate jars in v26.11-Alpha.1; the cross-loader extension surface is a separate, frozen workstream. To bring a mod over, port it to the API in this guide and recompile it.
 
-The Bedrock Edition `.abe` pipeline and multi-loader Architectury build are not part of the verified v26.10 JE surface and are not covered here.
+The Bedrock Edition `.abe` pipeline and multi-loader Architectury build are not part of the verified v26.11-Alpha.1 JE surface and are not covered here.
 
 ## 2. Requirements
 
 | Item | Requirement |
 |---|---|
-| Minecraft | Java Edition 26.2 (the live-verified target for v26.10) |
+| Minecraft | Java Edition 26.2 (the live-verified target for v26.11-Alpha.1) |
 | Build JDK | JDK 21+ for the Gradle build in this repository (`javaVersion = 21`) |
 | Game runtime | Java 25 for Minecraft 26.2 |
 | Gradle | 9.x, or use the repository wrapper (`./gradlew` / `gradlew.bat`) |
@@ -60,7 +60,7 @@ dependencies {
 
 aprismPackaging {
     manifestFile = 'aprism.manifest.json'
-    aprismBaseline = 'v26.10'
+    aprismBaseline = 'v26.11-Alpha.1'
 }
 ```
 
@@ -84,7 +84,7 @@ aprismPackaging {
     "main": ["com.example.mymod.MyMod"]
   },
   "mixins": [],
-  "depends": {"aprism": ">=26.10"},
+  "depends": {"aprism": ">=26.11-Alpha.1"},
   "platforms": {},
   "accessWidener": null,
   "provides": [],
@@ -151,7 +151,7 @@ Common context services:
 | `getMod()` | `ModContainer` metadata and retained instance |
 | `getEventBus()` | Subscribe to typed events |
 | `getItemRegistry()` / `getBlockRegistry()` | Register typed item/block content |
-| `getEntityRegistry()` | Records content only; live entity binding is not implemented in v26.10 |
+| `getEntityRegistry()` | Records content only; live entity binding is not implemented in v26.11-Alpha.1 |
 | `getCommandRegistration()` | Register loader-level commands |
 | `getKeyBindingRegistry()` | Register key-binding specs during the INIT window |
 | `getNetworkRegistry()` | Register packet channels and listeners, send packets |
@@ -290,7 +290,7 @@ performs a handshake after the client world loads and only delivers mod
 packets after both ends negotiate. Sends are **fail-closed**: if the peer is
 missing (vanilla server/client) or the peer rejected the handshake, `send`
 returns `false`. There is no fragmentation, compression, or encryption in
-v26.10.
+v26.11-Alpha.1.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -318,7 +318,7 @@ boolean accepted = context.getNetworkRegistry().send(
         NetworkDirection.CLIENT_TO_SERVER);
 ```
 
-Boundaries verified in v26.10:
+Boundaries verified in v26.11-Alpha.1:
 
 - Handshake happens after world load and packet-listener readiness; it is not
   a configuration/login-phase protocol.
@@ -330,6 +330,17 @@ Boundaries verified in v26.10:
   as `Aprism peer not negotiated` and the game stays open.
 - The remapped pre-26.1 payload bridge is not live-verified; only the 26.2
   target has live proof.
+
+### 4.9 Native resources and data packs
+
+A mod can ship standard Minecraft 26.2 resource and data files directly, with no client/server injection code:
+
+- Put `assets/<namespace>/...` and `data/<namespace>/...` under the normal Gradle `src/main/resources/` (packed into the embedded `<modid>.jar` inside the `.aje`), or under `src/main/resources-shared/` (packaged by `aprismPackaging.extraResources` as the `.aje` `resources/` overlay, which overrides the embedded jar on identical paths).
+- The loader registers one required, fixed-position resource pack per mod that ships resources, with pack ID `aprism/<modid>`. Every client, integrated-server, and dedicated-server `PackRepository` discovers and selects it automatically.
+- Resources are read lazily from the `.aje`/embedded jar without extracting to disk; invalid namespaces, invalid paths, and traversal entries are ignored.
+- 26.2 data directories use singular names, e.g. `data/<namespace>/recipe/*.json`, `data/<namespace>/tags/item/*.json`, `data/<namespace>/loot_table/*.json`. A recipe ID comes from its file path (`data/examplemod/recipe/smoke_ruby.json` → `examplemod:smoke_ruby`), not from the result item ID.
+
+Boundaries: `v26.11-Alpha.1` only provides native resource-pack injection. It does not provide datagen, a programmatic recipe/tag API, or automatic wiring between item/block registration and `assets/` models, textures, or translation keys (content asset defaults are a later Alpha).
 
 ## 5. Manifest reference
 
@@ -355,7 +366,7 @@ The running environment supplies these ids to dependency resolution:
 `liteloader`, `java`.
 
 Version ranges accept exact versions, `*`, and comparator-style bounds such as
-`>=26.10`, `<2.0.0`, `>=1.0 <2.0`. Unbounded / malformed ranges should
+`>=26.11-Alpha.1`, `<2.0.0`, `>=1.0 <2.0`. Unbounded / malformed ranges should
 be avoided; declare a concrete lower bound for `aprism`.
 
 ## 6. Packaging and verification
@@ -430,7 +441,7 @@ Both are real `.aje` mods built by the repository and use only the native API.
 
 ## 8. Failure isolation and diagnostics
 
-`v26.10` isolates a broken mod or extension and records it instead of
+`v26.11-Alpha.1` isolates a broken mod or extension and records it instead of
 silently dropping it or aborting the whole boot.
 
 **Isolated and reported as `FAILED`:**
@@ -465,7 +476,7 @@ A bad archive is skipped while the rest of the mods directory continues
 loading. A bad dependency graph isolates only the affected mods; independent
 mods still load.
 
-## 9. Explicit capability boundaries (v26.10)
+## 9. Explicit capability boundaries (v26.11-Alpha.1)
 
 Only claim what has been tested:
 
@@ -475,6 +486,10 @@ Only claim what has been tested:
 - **Beach / `.abe`**, cross-edition loading, and multi-loader build profiles
   are outside this guide's verified surface.
 - **Resource reload callbacks** fire at reload request entry.
+- **Native resource packs**: `.aje` embedded-jar `assets/`/`data/` and the
+  `resources/` overlay are injected as a required `aprism/<modid>` pack into
+  client and integrated/dedicated servers; no datagen, programmatic tag API, or
+  automatic content-asset default wiring is included.
 - **Command rebinding after `/reload`** is poll-driven (2-second poll).
 - **Networking** is one payload channel with protocol 1, no fragmentation,
   compression, or encryption; handshake is post-world-load and fail-closed.
@@ -490,7 +505,7 @@ Only claim what has been tested:
 2. Confirm `entrypoints.main` points at a class implementing `IAprismMod` with
    a public no-arg constructor.
 3. Confirm `depends.aprism` range includes the running version
-   (`26.10` normalizes without the leading `v`).
+   (`26.11-Alpha.1` normalizes without the leading `v`).
 4. Check `aprism-status.json` for `FAILED` and read the `failure` field.
 5. For networking, verify both client and server run Aprism with the same
    protocol version and wait until the world has loaded before sending.

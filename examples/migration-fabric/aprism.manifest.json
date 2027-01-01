@@ -9,7 +9,7 @@
     "main": ["com.example.migration.fabric.FabricStyleMod"]
   },
   "mixins": [],
-  "depends": {"aprism": ">=26.10"},
+  "depends": {"aprism": ">=26.11-Alpha.1"},
   "platforms": {},
   "accessWidener": null,
   "provides": [],

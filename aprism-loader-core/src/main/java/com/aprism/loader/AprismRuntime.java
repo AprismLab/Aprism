@@ -28,6 +28,7 @@ import com.aprism.api.IAprismMod;
 import com.aprism.api.ModContainer;
 import com.aprism.loader.remap.BytecodeRemapper;
 import com.aprism.loader.remap.McProfile;
+import com.aprism.loader.resources.AprismResourcePacks;
 import com.aprism.loader.remap.Remapper;
 import com.aprism.loader.remap.SrgMappings;
 import com.aprism.loader.remap.TinyMappings;
@@ -360,6 +361,12 @@ public final class AprismRuntime {
             AprismMixinBootstrap.offerMixinConfig("aprism-core.mixins.json");
         } catch (Throwable t) {
             LOG.warning("Failed to offer core mixin config: " + t);
+        }
+        // v26.11-Alpha.1: attach mod asset/data packs to every PackRepository.
+        try {
+            AprismMixinBootstrap.offerMixinConfig("aprism-resources.mixins.json");
+        } catch (Throwable t) {
+            LOG.warning("Failed to offer resources mixin config: " + t);
         }
         // v26.2-Alpha.6 hardening: mirror key lifecycle events into the
         // structured facility so the crash report's log tail is actionable.
@@ -1507,6 +1514,11 @@ public final class AprismRuntime {
         // registry from the loaded containers plus the load report, so the
         // future in-game mod menu sees every unit with its final state.
         rebuildModList();
+        // v26.11-Alpha.1: stage native resource/data packs from every loaded mod
+        // before any PackRepository is constructed by the game.
+        if (!"BE".equalsIgnoreCase(mcEdit)) {
+            AprismResourcePacks.install(getMods());
+        }
         // v26.6-Alpha.2 MDL integration: publish the machine-readable status
         // file so external tooling (mdl diagnose, installer reports) can query
         // the loader state without parsing game logs.
@@ -1946,6 +1958,7 @@ public final class AprismRuntime {
             LoadedModContainer container = new LoadedModContainer(dm.manifest(), dm.path(), dm.loaderKey());
             mods.put(container.getId(), container);
         }
+        AprismResourcePacks.install(getMods());
     }
 
     /**
