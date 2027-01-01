@@ -1,7 +1,7 @@
 # Aprism Mod Developer Guide (Java Edition)
 
 > Document 08 | Aprism Loader documentation set
-> Applies to: `v26.10-Alpha.9` (Minecraft Java Edition 26.2)
+> Applies to: `v26.10` (Minecraft Java Edition 26.2)
 > Author: AprismLab@StarsailsClover
 
 ## 1. Scope
@@ -60,7 +60,7 @@ dependencies {
 
 aprismPackaging {
     manifestFile = 'aprism.manifest.json'
-    aprismBaseline = 'v26.10-Alpha.9'
+    aprismBaseline = 'v26.10'
 }
 ```
 
@@ -84,7 +84,7 @@ aprismPackaging {
     "main": ["com.example.mymod.MyMod"]
   },
   "mixins": [],
-  "depends": {"aprism": ">=26.10-Alpha.9"},
+  "depends": {"aprism": ">=26.10"},
   "platforms": {},
   "accessWidener": null,
   "provides": [],
@@ -355,7 +355,7 @@ The running environment supplies these ids to dependency resolution:
 `liteloader`, `java`.
 
 Version ranges accept exact versions, `*`, and comparator-style bounds such as
-`>=26.10-Alpha.9`, `<2.0.0`, `>=1.0 <2.0`. Unbounded / malformed ranges should
+`>=26.10`, `<2.0.0`, `>=1.0 <2.0`. Unbounded / malformed ranges should
 be avoided; declare a concrete lower bound for `aprism`.
 
 ## 6. Packaging and verification
@@ -430,7 +430,7 @@ Both are real `.aje` mods built by the repository and use only the native API.
 
 ## 8. Failure isolation and diagnostics
 
-`v26.10-Alpha.9` isolates a broken mod or extension and records it instead of
+`v26.10` isolates a broken mod or extension and records it instead of
 silently dropping it or aborting the whole boot.
 
 **Isolated and reported as `FAILED`:**
@@ -465,7 +465,7 @@ A bad archive is skipped while the rest of the mods directory continues
 loading. A bad dependency graph isolates only the affected mods; independent
 mods still load.
 
-## 9. Explicit capability boundaries (v26.10-Alpha.9)
+## 9. Explicit capability boundaries (v26.10)
 
 Only claim what has been tested:
 
@@ -490,7 +490,7 @@ Only claim what has been tested:
 2. Confirm `entrypoints.main` points at a class implementing `IAprismMod` with
    a public no-arg constructor.
 3. Confirm `depends.aprism` range includes the running version
-   (`26.10-Alpha.9` normalizes without the leading `v`).
+   (`26.10` normalizes without the leading `v`).
 4. Check `aprism-status.json` for `FAILED` and read the `failure` field.
 5. For networking, verify both client and server run Aprism with the same
    protocol version and wait until the world has loaded before sending.
