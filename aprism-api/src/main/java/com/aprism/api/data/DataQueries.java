@@ -5,15 +5,17 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Read-only query surface over the recipe and item/block tag JSON provided by
- * staged Aprism mod packs (v26.11-Alpha.3).
+ * Read-only query surface over the recipe, item/block tag and loot table JSON
+ * provided by staged Aprism mod packs (v26.11-Alpha.3; loot tables added in
+ * v26.11-Alpha.4).
  *
  * <p><strong>Scope:</strong> this view is built from the loader's staged mod
  * data packs. It does not mirror vanilla or unstaged data packs, and it does
- * not replace Minecraft's own {@code RecipeManager} / tag registries, which
- * remain the authority for crafting and in-game tag behavior. Because the
- * snapshot is assembled during mod loading, later {@code /reload} refreshes
- * are not reflected here in v26.11-Alpha.3.
+ * not replace Minecraft's own {@code RecipeManager} / tag registries / loot
+ * table registry, which remain the authority for crafting, in-game tag
+ * behavior and loot execution. Because the snapshot is assembled during mod
+ * loading, later {@code /reload} refreshes are not reflected here in
+ * v26.11-Alpha.4.
  *
  * <p>All query methods are fail-safe: null arguments return an empty result
  * or {@code false} rather than throwing.
@@ -77,6 +79,24 @@ public interface DataQueries {
      *         {@code element}, sorted
      */
     Set<DataKey> tagsFor(TagType type, DataKey element);
+
+    /**
+     * @param itemId item id
+     * @return loot tables whose projected item entries contain {@code itemId},
+     *         sorted by id
+     */
+    List<LootTableView> lootTablesProducing(DataKey itemId);
+
+    /**
+     * @return every indexed loot table from staged mod packs, sorted by id
+     */
+    List<LootTableView> lootTables();
+
+    /**
+     * @param id loot table id
+     * @return the loot table view, or empty when absent
+     */
+    Optional<LootTableView> lootTable(DataKey id);
 
     /**
      * @return malformed/unreadable mod data files recorded while indexing

@@ -164,7 +164,8 @@ public final class AprismRuntime {
     private GameEventHookInstaller gameEventHookInstaller;
     /** Typed game-content registries (v26.3-Alpha.2, QA0 gap #2). */
     private final GameRegistries gameRegistries = new GameRegistries();
-    /** Loader-side recipe/tag snapshot over staged mod data packs (v26.11-Alpha.3). */
+    /** Loader-side recipe/tag/loot table snapshot over staged mod data packs
+     * (v26.11-Alpha.3; loot tables added in v26.11-Alpha.4). */
     private final DataQueriesImpl dataQueries = new DataQueriesImpl();
     /** Networking registry (v26.3-Alpha.3, QA0 gap #4). */
     private final NetworkingRegistry networkingRegistry = new NetworkingRegistry();
@@ -715,8 +716,8 @@ public final class AprismRuntime {
     }
 
     /**
-     * @return the read-only recipe/tag query surface over staged mod data packs
-     *         (v26.11-Alpha.3)
+     * @return the read-only recipe/tag/loot table query surface over staged mod
+     *         data packs (v26.11-Alpha.3; loot tables added in v26.11-Alpha.4)
      */
     public com.aprism.api.data.DataQueries getDataQueries() {
         return dataQueries;
@@ -1532,8 +1533,9 @@ public final class AprismRuntime {
         // before any PackRepository is constructed by the game.
         if (!"BE".equalsIgnoreCase(mcEdit)) {
             AprismResourcePacks.install(getMods());
-            // v26.11-Alpha.3: build the loader-side recipe/tag query snapshot
-            // from the same staged mod data and publish machine-readable evidence.
+            // v26.11-Alpha.3/Alpha.4: build the loader-side recipe/tag/loot
+            // table query snapshot from the same staged mod data and publish
+            // machine-readable evidence.
             dataQueries.refreshFrom(AprismResourcePacks.stagedPacksSnapshot());
             publishDataReport();
         }
@@ -2300,9 +2302,9 @@ public final class AprismRuntime {
     }
 
     /**
-     * Publishes the loader-side recipe/tag snapshot to
-     * {@code <gameRoot>/aprism-data.json} (v26.11-Alpha.3). Fail-safe: a
-     * failed report never disrupts loading.
+     * Publishes the loader-side recipe/tag/loot table snapshot to
+     * {@code <gameRoot>/aprism-data.json} (v26.11-Alpha.3; loot tables added
+     * in v26.11-Alpha.4). Fail-safe: a failed report never disrupts loading.
      */
     private void publishDataReport() {
         if ("BE".equalsIgnoreCase(mcEdit) || gameRoot == null) {
@@ -2614,7 +2616,7 @@ public final class AprismRuntime {
         }
         // v26.3-Alpha.2: clear the typed game-content registries.
         gameRegistries.clear();
-        // v26.11-Alpha.3: drop the loader-side mod data query snapshot.
+        // v26.11-Alpha.3/Alpha.4: drop the loader-side mod data query snapshot.
         dataQueries.clear();
         // v26.10-Alpha.8: shut down the network bridge and detach its transport.
         if (productionNetworkBridge != null) {

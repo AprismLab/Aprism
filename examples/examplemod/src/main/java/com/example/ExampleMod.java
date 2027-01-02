@@ -8,6 +8,7 @@ import java.util.logging.Logger;
 import com.aprism.api.AprismContext;
 import com.aprism.api.IAprismMod;
 import com.aprism.api.data.DataKey;
+import com.aprism.api.data.LootTableView;
 import com.aprism.api.data.RecipeView;
 import com.aprism.api.data.TagType;
 import com.aprism.api.gameevent.GameTickEvent;
@@ -196,5 +197,22 @@ public final class ExampleMod implements IAprismMod {
                 + " blockTagOk=" + context.getDataQueries().isInTag(
                         TagType.BLOCK, DataKey.parse("aprism:soak_block_1"), blockTag)
                 + " failures=" + context.getDataQueries().failures().size());
+        // v26.11-Alpha.4 live proof: read-only loot table slice.
+        DataKey blockLootId = DataKey.parse("aprism:blocks/soak_block_1");
+        DataKey entityLootId = DataKey.parse("examplemod:entities/smoke_probe");
+        LootTableView blockLoot = context.getDataQueries().lootTable(blockLootId).orElse(null);
+        LootTableView entityLoot = context.getDataQueries().lootTable(entityLootId).orElse(null);
+        context.getLogger().info("[ExampleMod] DataQueries lootTable=" + blockLootId.combined()
+                + " present=" + (blockLoot != null)
+                + " type=" + (blockLoot == null ? "none" : blockLoot.type())
+                + " pools=" + (blockLoot == null ? 0 : blockLoot.poolCount())
+                + " items=" + (blockLoot == null ? "[]" : blockLoot.itemIds())
+                + " lootTablesProducing=" + context.getDataQueries()
+                        .lootTablesProducing(ruby).stream()
+                        .map(t -> t.id().combined()).toList()
+                + " entityLootTable=" + entityLootId.combined()
+                + " present=" + (entityLoot != null)
+                + " type=" + (entityLoot == null ? "none" : entityLoot.type())
+                + " items=" + (entityLoot == null ? "[]" : entityLoot.itemIds()));
     }
 }

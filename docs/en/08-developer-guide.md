@@ -1,7 +1,7 @@
 # Aprism Mod Developer Guide (Java Edition)
 
 > Document 08 | Aprism Loader documentation set
-> Applies to: `v26.11-Alpha.3` (Minecraft Java Edition 26.2)
+> Applies to: `v26.11-Alpha.4` (Minecraft Java Edition 26.2)
 > Author: AprismLab@StarsailsClover
 
 ## 1. Scope
@@ -16,15 +16,15 @@ It describes what the current loader actually implements and verifies:
 - packaging with `com.aprism.packaging`;
 - failure isolation and the machine-readable load status.
 
-It does **not** describe translating existing Fabric/Forge/NeoForge jars into Aprism mods. Aprism does not translate jars in v26.11-Alpha.3; the cross-loader extension surface is a separate, frozen workstream. To bring a mod over, port it to the API in this guide and recompile it.
+It does **not** describe translating existing Fabric/Forge/NeoForge jars into Aprism mods. Aprism does not translate jars in v26.11-Alpha.4; the cross-loader extension surface is a separate, frozen workstream. To bring a mod over, port it to the API in this guide and recompile it.
 
-The Bedrock Edition `.abe` pipeline and multi-loader Architectury build are not part of the verified v26.11-Alpha.3 JE surface and are not covered here.
+The Bedrock Edition `.abe` pipeline and multi-loader Architectury build are not part of the verified v26.11-Alpha.4 JE surface and are not covered here.
 
 ## 2. Requirements
 
 | Item | Requirement |
 |---|---|
-| Minecraft | Java Edition 26.2 (the live-verified target for v26.11-Alpha.3) |
+| Minecraft | Java Edition 26.2 (the live-verified target for v26.11-Alpha.4) |
 | Build JDK | JDK 21+ for the Gradle build in this repository (`javaVersion = 21`) |
 | Game runtime | Java 25 for Minecraft 26.2 |
 | Gradle | 9.x, or use the repository wrapper (`./gradlew` / `gradlew.bat`) |
@@ -60,7 +60,7 @@ dependencies {
 
 aprismPackaging {
     manifestFile = 'aprism.manifest.json'
-    aprismBaseline = 'v26.11-Alpha.3'
+    aprismBaseline = 'v26.11-Alpha.4'
 }
 ```
 
@@ -84,7 +84,7 @@ aprismPackaging {
     "main": ["com.example.mymod.MyMod"]
   },
   "mixins": [],
-  "depends": {"aprism": ">=26.11-Alpha.3"},
+  "depends": {"aprism": ">=26.11-Alpha.4"},
   "platforms": {},
   "accessWidener": null,
   "provides": [],
@@ -151,14 +151,14 @@ Common context services:
 | `getMod()` | `ModContainer` metadata and retained instance |
 | `getEventBus()` | Subscribe to typed events |
 | `getItemRegistry()` / `getBlockRegistry()` | Register typed item/block content |
-| `getEntityRegistry()` | Records content only; live entity binding is not implemented in v26.11-Alpha.3 |
+| `getEntityRegistry()` | Records content only; live entity binding is not implemented in v26.11-Alpha.4 |
 | `getCommandRegistration()` | Register loader-level commands |
 | `getKeyBindingRegistry()` | Register key-binding specs during the INIT window |
 | `getNetworkRegistry()` | Register packet channels and listeners, send packets |
 | `getResourceReloadRegistry()` | Register resource-reload listeners during the INIT window |
 | `getSettings()` | Read/write declared mod settings |
 | `getTickScheduler()` | Schedule repeating or one-shot tick tasks |
-| `getDataQueries()` | Read-only recipe and item/block tag queries over staged mod data packs |
+| `getDataQueries()` | Read-only recipe, item/block tag and loot table queries over staged mod data packs |
 | `getInterModComms()` | Inter-mod message surface |
 | `getRegistry()` | Generic key/value registry |
 
@@ -291,7 +291,7 @@ performs a handshake after the client world loads and only delivers mod
 packets after both ends negotiate. Sends are **fail-closed**: if the peer is
 missing (vanilla server/client) or the peer rejected the handshake, `send`
 returns `false`. There is no fragmentation, compression, or encryption in
-v26.11-Alpha.3.
+v26.11-Alpha.4.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -319,7 +319,7 @@ boolean accepted = context.getNetworkRegistry().send(
         NetworkDirection.CLIENT_TO_SERVER);
 ```
 
-Boundaries verified in v26.11-Alpha.3:
+Boundaries verified in v26.11-Alpha.4:
 
 - Handshake happens after world load and packet-listener readiness; it is not
   a configuration/login-phase protocol.
@@ -341,7 +341,7 @@ A mod can ship standard Minecraft 26.2 resource and data files directly, with no
 - Resources are read lazily from the `.aje`/embedded jar without extracting to disk; invalid namespaces, invalid paths, and traversal entries are ignored.
 - 26.2 data directories use singular names, e.g. `data/<namespace>/recipe/*.json`, `data/<namespace>/tags/item/*.json`, `data/<namespace>/loot_table/*.json`. A recipe ID comes from its file path (`data/examplemod/recipe/smoke_ruby.json` → `examplemod:smoke_ruby`), not from the result item ID.
 
-Boundaries: `v26.11-Alpha.1` introduced native resource-pack injection; content asset conventions and diagnostics are covered in 4.10 (`v26.11-Alpha.2`); 4.11 adds read-only recipe/tag queries (`v26.11-Alpha.3`). No release provides datagen or a recipe/tag authoring API.
+Boundaries: `v26.11-Alpha.1` introduced native resource-pack injection; content asset conventions and diagnostics are covered in 4.10 (`v26.11-Alpha.2`); 4.11 adds read-only recipe/tag queries (`v26.11-Alpha.3`); 4.12 adds the loot table slice (`v26.11-Alpha.4`). No release provides datagen or a recipe/tag/loot table authoring API.
 
 ### 4.10 Native content asset conventions and audit
 
@@ -406,7 +406,58 @@ Details:
 - `DataKey` is `namespace:path` and accepts subdirectory paths (for example `examplemod:group/recipe_name`), unlike the single-segment content `ResourceKey`. `DataKey.from(ResourceKey)` converts a content key.
 - Tag files from staged packs are merged in pack order; a declaration with `"replace": true` clears values accumulated from earlier packs. Nested `#ns:tag` references declared by staged mod data resolve transitively; cycles are guarded.
 - The runtime indexes staged mod data during load and writes `<gameRoot>/aprism-data.json` (`schemaVersion: "aprism.data/v1"`) with summary counts, recipe projections, merged tags, and failures. Malformed files produce entries in `failures` / the report instead of aborting loading; one JSON file over 1 MiB is rejected by the loader-side index.
-- `DataQueries` is a snapshot built at load time from **mod-contributed** data only. It does not mirror vanilla or unstaged packs, cannot expand tag references that exist only in vanilla/external packs (such references remain in `rawValues` / `references`), and is not refreshed by later `/reload` calls in v26.11-Alpha.3 (Alpha.6 owns reload/ownership reporting). Minecraft's live recipe/tag managers remain the authority for actual crafting and in-game tag behavior.
+- `DataQueries` is a snapshot built at load time from **mod-contributed** data only. It does not mirror vanilla or unstaged packs, cannot expand tag references that exist only in vanilla/external packs (such references remain in `rawValues` / `references`), and is not refreshed by later `/reload` calls in v26.11-Alpha.4 (Alpha.6 owns reload/ownership reporting). Minecraft's live recipe/tag managers remain the authority for actual crafting and in-game tag behavior.
+
+### 4.12 Loot table slice
+
+`v26.11-Alpha.4` extends `DataQueries` with a read-only slice over loot table JSON shipped by staged mod packs. Files live at `data/<namespace>/loot_table/<path>.json` (26.2 singular directory); the table id is derived from the file path (for example `data/aprism/loot_table/blocks/soak_block_1.json` → `aprism:blocks/soak_block_1`). Minecraft's native loot table registry still parses and executes the same JSON for actual drops; `LootTableView` is the loader-side, mod-contributed view.
+
+Example block/entity tables:
+
+```json
+// data/aprism/loot_table/blocks/soak_block_1.json
+{
+  "type": "minecraft:block",
+  "pools": [
+    {"rolls": 1.0, "entries": [
+      {"type": "minecraft:item", "name": "aprism:smoke_ruby"}
+    ]}
+  ],
+  "random_sequence": "aprism:blocks/soak_block_1"
+}
+```
+
+```json
+// data/examplemod/loot_table/entities/smoke_probe.json
+{
+  "type": "minecraft:entity",
+  "pools": [
+    {"rolls": 1.0, "entries": [
+      {"type": "minecraft:item", "name": "aprism:smoke_ruby"}
+    ]}
+  ],
+  "random_sequence": "examplemod:entities/smoke_probe"
+}
+```
+
+```java
+import com.aprism.api.data.DataKey;
+import com.aprism.api.data.LootTableView;
+
+DataKey lootId = DataKey.parse("aprism:blocks/soak_block_1");
+LootTableView loot = context.getDataQueries().lootTable(lootId).orElse(null);
+if (loot != null) {
+    context.getLogger().info("type=" + loot.type()
+            + " pools=" + loot.poolCount()
+            + " items=" + loot.itemIds());
+}
+List<LootTableView> tables = context.getDataQueries()
+        .lootTablesProducing(DataKey.parse("aprism:smoke_ruby"));
+```
+
+`LootTableView` fields: `id`, `type` (for example `minecraft:block` or `minecraft:entity`), `randomSequence` (empty when absent), `poolCount`, best-effort `itemIds`, `sourcePack`, and authoritative `rawJson`. `DataQueries` adds `lootTables()`, `lootTable(DataKey)`, `lootTablesProducing(DataKey)`. `aprism-data.json` adds `summary.lootTables` and a top-level `lootTables` array with `id`, `type`, `randomSequence`, `poolCount`, `items`, `sourcePack`.
+
+Boundaries: the loader index only covers staged mod `loot_table` files; it does not mirror vanilla/unstaged tables or execute loot logic, does not expand tag/dynamic entries in the `itemIds` projection, does not provide a loot table authoring/datagen API (Alpha.5), and is not refreshed by `/reload` (Alpha.6). Minecraft remains the authority for loading and executing loot tables; `block` tables follow vanilla's `blocks/<block_path>` id convention under the block's namespace, and `entity` tables follow `entities/<entity_path>`.
 
 ## 5. Manifest reference
 
@@ -432,7 +483,7 @@ The running environment supplies these ids to dependency resolution:
 `liteloader`, `java`.
 
 Version ranges accept exact versions, `*`, and comparator-style bounds such as
-`>=26.11-Alpha.3`, `<2.0.0`, `>=1.0 <2.0`. Unbounded / malformed ranges should
+`>=26.11-Alpha.4`, `<2.0.0`, `>=1.0 <2.0`. Unbounded / malformed ranges should
 be avoided; declare a concrete lower bound for `aprism`.
 
 ## 6. Packaging and verification
@@ -507,7 +558,7 @@ Both are real `.aje` mods built by the repository and use only the native API.
 
 ## 8. Failure isolation and diagnostics
 
-`v26.11-Alpha.3` isolates a broken mod or extension and records it instead of
+`v26.11-Alpha.4` isolates a broken mod or extension and records it instead of
 silently dropping it or aborting the whole boot.
 
 **Isolated and reported as `FAILED`:**
@@ -542,7 +593,7 @@ A bad archive is skipped while the rest of the mods directory continues
 loading. A bad dependency graph isolates only the affected mods; independent
 mods still load.
 
-## 9. Explicit capability boundaries (v26.11-Alpha.3)
+## 9. Explicit capability boundaries (v26.11-Alpha.4)
 
 Only claim what has been tested:
 
@@ -556,12 +607,13 @@ Only claim what has been tested:
   `assets/`/`data/` and the `resources/` overlay are injected as a required
   `aprism/<modid>` pack into client and integrated/dedicated servers; native
   items/blocks are audited against canonical 26.2 asset paths and reported in
-  `aprism-assets.json`. No datagen, recipe/tag authoring API, or automatic asset
-  synthesis is included.
-- **Recipe/tag queries**: `DataQueries` indexes mod-contributed JSON from staged
-  packs into a load-time snapshot and `aprism-data.json`; it does not mirror
-  vanilla/unstaged data, expand external tag references, or refresh on `/reload`
-  in this release.
+  `aprism-assets.json`. No datagen, recipe/tag/loot table authoring API, or
+  automatic asset synthesis is included.
+- **Recipe/tag/loot table queries**: `DataQueries` indexes mod-contributed
+  recipe, item/block tag and loot table JSON from staged packs into a load-time
+  snapshot and `aprism-data.json`; loot table projections are best-effort and
+  do not execute loot logic. It does not mirror vanilla/unstaged data, expand
+  external tag references, or refresh on `/reload` in this release.
 - **Command rebinding after `/reload`** is poll-driven (2-second poll).
 - **Networking** is one payload channel with protocol 1, no fragmentation,
   compression, or encryption; handshake is post-world-load and fail-closed.
@@ -577,10 +629,10 @@ Only claim what has been tested:
 2. Confirm `entrypoints.main` points at a class implementing `IAprismMod` with
    a public no-arg constructor.
 3. Confirm `depends.aprism` range includes the running version
-   (`26.11-Alpha.3` normalizes without the leading `v`).
+   (`26.11-Alpha.4` normalizes without the leading `v`).
 4. Check `aprism-status.json` for `FAILED` and read the `failure` field; check
    `aprism-assets.json` for missing item/block asset paths and `aprism-data.json`
-   for parsed recipe/tag counts plus `failures` entries.
+   for parsed recipe/tag/loot table counts plus `failures` entries.
 5. For networking, verify both client and server run Aprism with the same
    protocol version and wait until the world has loaded before sending.
 6. For remapped pre-26.1 instances, do not assume 26.2 hook/payload behavior.

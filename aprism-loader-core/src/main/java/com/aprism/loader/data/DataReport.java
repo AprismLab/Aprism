@@ -14,6 +14,7 @@ import java.util.logging.Logger;
 import com.aprism.api.data.DataFailure;
 import com.aprism.api.data.DataKey;
 import com.aprism.api.data.DataQueries;
+import com.aprism.api.data.LootTableView;
 import com.aprism.api.data.RecipeView;
 import com.aprism.api.data.TagType;
 import com.aprism.api.data.TagView;
@@ -23,8 +24,9 @@ import com.google.gson.GsonBuilder;
 /**
  * Publishes the loader-side mod data snapshot as
  * {@code <gameRoot>/aprism-data.json} (schema {@code aprism.data/v1},
- * v26.11-Alpha.3). The report is machine-readable evidence of what the loader
- * indexed from staged mod packs; it is advisory and fail-safe.
+ * v26.11-Alpha.3; loot tables added in v26.11-Alpha.4). The report is
+ * machine-readable evidence of what the loader indexed from staged mod packs;
+ * it is advisory and fail-safe.
  *
  * @author AprismLab@StarsailsClover
  */
@@ -74,6 +76,7 @@ public final class DataReport {
         List<RecipeView> recipes = queries == null ? List.of() : queries.recipes();
         List<TagView> itemTags = queries == null ? List.of() : queries.tags(TagType.ITEM);
         List<TagView> blockTags = queries == null ? List.of() : queries.tags(TagType.BLOCK);
+        List<LootTableView> lootTables = queries == null ? List.of() : queries.lootTables();
         List<DataFailure> failures = queries == null ? List.of() : queries.failures();
 
         Map<String, Object> doc = new LinkedHashMap<>();
@@ -85,6 +88,7 @@ public final class DataReport {
         summary.put("itemTags", itemTags.size());
         summary.put("blockTags", blockTags.size());
         summary.put("totalTags", itemTags.size() + blockTags.size());
+        summary.put("lootTables", lootTables.size());
         summary.put("failures", failures.size());
         doc.put("summary", summary);
 
@@ -104,6 +108,19 @@ public final class DataReport {
         appendTags(tagList, itemTags);
         appendTags(tagList, blockTags);
         doc.put("tags", tagList);
+
+        List<Map<String, Object>> lootList = new ArrayList<>();
+        for (LootTableView table : lootTables) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", table.id().combined());
+            item.put("type", table.type());
+            item.put("randomSequence", table.randomSequence());
+            item.put("poolCount", table.poolCount());
+            item.put("items", combinedKeys(table.itemIds()));
+            item.put("sourcePack", table.sourcePack());
+            lootList.add(item);
+        }
+        doc.put("lootTables", lootList);
 
         List<Map<String, Object>> failureList = new ArrayList<>();
         for (DataFailure failure : failures) {
@@ -144,6 +161,7 @@ public final class DataReport {
         LOG.info("Aprism data report: recipes=" + summary.get("recipes")
                 + ", itemTags=" + summary.get("itemTags")
                 + ", blockTags=" + summary.get("blockTags")
+                + ", lootTables=" + summary.get("lootTables")
                 + ", failures=" + summary.get("failures")
                 + " (report=" + target + ")");
         List<Map<String, Object>> failures = (List<Map<String, Object>>) doc.get("failures");

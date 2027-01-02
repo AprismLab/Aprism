@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:block",
+  "pools": [
+    {
+      "rolls": 1.0,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "aprism:smoke_ruby"
+        }
+      ]
+    }
+  ],
+  "random_sequence": "aprism:blocks/soak_block_1"
+}

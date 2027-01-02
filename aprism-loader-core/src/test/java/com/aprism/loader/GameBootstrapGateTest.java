@@ -49,6 +49,7 @@ class GameBootstrapGateTest {
     public static final class CompletionProbe {
         public static final java.util.concurrent.atomic.AtomicLong
                 bootstrapDuration = new java.util.concurrent.atomic.AtomicLong();
+        static volatile boolean isBootstrapped = false;
 
         public static void checkBootstrapCalled(
                 java.util.function.Supplier<String> message) {
@@ -60,7 +61,9 @@ class GameBootstrapGateTest {
     @AfterEach
     void restoreDefaults() {
         GameBootstrapGate.setProbeNames(DEFAULT_CLASS, DEFAULT_METHOD);
+        GameBootstrapGate.resetForTests();
         Probe.bootstrapped = false;
+        CompletionProbe.isBootstrapped = false;
         CompletionProbe.bootstrapDuration.set(0L);
     }
 
@@ -132,6 +135,37 @@ class GameBootstrapGateTest {
             assertThat(runs.get()).as("dispatch stays single-shot").isEqualTo(1);
         } finally {
             System.clearProperty(GameBootstrapGate.PROP_DEFER);
+            System.clearProperty(GameBootstrapGate.PROP_POLL_MS);
+            System.clearProperty(GameBootstrapGate.PROP_TIMEOUT_MS);
+        }
+    }
+
+    @Test
+    void inProgressBootstrapWaitsPastTimeoutInsteadOfDeadlocking() throws Exception {
+        GameBootstrapGate.setProbeNames(
+                "com.aprism.loader.GameBootstrapGateTest$CompletionProbe",
+                "checkBootstrapCalled");
+        CompletionProbe.isBootstrapped = true;
+        CompletionProbe.bootstrapDuration.set(0L);
+        assertThat(GameBootstrapGate.isVanillaBootstrapInProgress())
+                .as("entry flag with zero duration means in progress").isTrue();
+
+        System.setProperty(GameBootstrapGate.PROP_POLL_MS, "10");
+        System.setProperty(GameBootstrapGate.PROP_TIMEOUT_MS, "80");
+        try {
+            AtomicInteger runs = new AtomicInteger();
+            GameBootstrapGate.onBootstrapped(runs::incrementAndGet);
+            Thread.sleep(250);
+            assertThat(runs.get())
+                    .as("must not fail open while vanilla is still bootstrapping")
+                    .isZero();
+            CompletionProbe.isBootstrapped = false;
+            CompletionProbe.bootstrapDuration.set(5L);
+            Thread.sleep(300);
+            assertThat(runs.get())
+                    .as("dispatch runs once the completion marker lands")
+                    .isEqualTo(1);
+        } finally {
             System.clearProperty(GameBootstrapGate.PROP_POLL_MS);
             System.clearProperty(GameBootstrapGate.PROP_TIMEOUT_MS);
         }

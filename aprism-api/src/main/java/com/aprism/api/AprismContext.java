@@ -131,11 +131,12 @@ public interface AprismContext {
     }
 
     /**
-     * Returns the read-only query surface over recipe and item/block tag JSON
-     * shipped by staged Aprism mod packs (v26.11-Alpha.3). The snapshot is
-     * assembled during mod loading from mod-contributed data only; it does not
-     * replace Minecraft's live recipe/tag registries and is not refreshed by
-     * later {@code /reload} calls in this release.
+     * Returns the read-only query surface over recipe, item/block tag and loot
+     * table JSON shipped by staged Aprism mod packs (v26.11-Alpha.3; loot
+     * tables added in v26.11-Alpha.4). The snapshot is assembled during mod
+     * loading from mod-contributed data only; it does not replace Minecraft's
+     * live recipe/tag/loot table registries and is not refreshed by later
+     * {@code /reload} calls in this release.
      *
      * @return the data query surface
      */

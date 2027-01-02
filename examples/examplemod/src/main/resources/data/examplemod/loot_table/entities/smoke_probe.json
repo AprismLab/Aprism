@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:entity",
+  "pools": [
+    {
+      "rolls": 1.0,
+      "entries": [
+        {
+          "type": "minecraft:item",
+          "name": "aprism:smoke_ruby"
+        }
+      ]
+    }
+  ],
+  "random_sequence": "examplemod:entities/smoke_probe"
+}

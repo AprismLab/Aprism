@@ -37,7 +37,7 @@ class DataQueriesRuntimeTest {
     @Test
     void performLoadIndexesModDataAndPublishesReport() throws Exception {
         AprismRuntime runtime = AprismRuntime.instance();
-        runtime.initialize(null, "v26.11-Alpha.3", "JE", "26.2");
+        runtime.initialize(null, "v26.11-Alpha.4", "JE", "26.2");
         writeAjeWithData(gameRoot.resolve("mods").resolve("datamod.aje"), "datamod");
 
         runtime.performLoad(gameRoot, gameRoot.resolve("aprism-extensions"));
@@ -47,19 +47,29 @@ class DataQueriesRuntimeTest {
                 DataKey.parse("aprism:smoke_ruby"), DataKey.parse("datamod:gems")));
         assertTrue(runtime.getDataQueries().isInTag(TagType.BLOCK,
                 DataKey.parse("aprism:soak_block_1"), DataKey.parse("datamod:blocks")));
+        assertTrue(runtime.getDataQueries().lootTable(DataKey.parse("datamod:blocks/smoke")).isPresent());
+        assertEquals(List.of("datamod:blocks/smoke"),
+                runtime.getDataQueries().lootTablesProducing(DataKey.parse("aprism:smoke_ruby"))
+                        .stream().map(t -> t.id().combined()).toList());
         Path report = gameRoot.resolve("aprism-data.json");
         assertTrue(Files.exists(report));
         JsonObject doc = JsonParser.parseString(Files.readString(report, StandardCharsets.UTF_8))
                 .getAsJsonObject();
         assertEquals("aprism.data/v1", doc.get("schemaVersion").getAsString());
-        assertEquals("v26.11-Alpha.3", doc.get("aprismVersion").getAsString());
+        assertEquals("v26.11-Alpha.4", doc.get("aprismVersion").getAsString());
         assertEquals(1, doc.getAsJsonObject("summary").get("recipes").getAsInt());
         assertEquals(1, doc.getAsJsonObject("summary").get("itemTags").getAsInt());
         assertEquals(1, doc.getAsJsonObject("summary").get("blockTags").getAsInt());
+        assertEquals(1, doc.getAsJsonObject("summary").get("lootTables").getAsInt());
+        JsonObject loot = doc.getAsJsonArray("lootTables").get(0).getAsJsonObject();
+        assertEquals("datamod:blocks/smoke", loot.get("id").getAsString());
+        assertEquals("minecraft:block", loot.get("type").getAsString());
+        assertEquals("aprism:smoke_ruby", loot.getAsJsonArray("items").get(0).getAsString());
 
         runtime.shutdown();
-        runtime.initialize(null, "v26.11-Alpha.3", "JE", "26.2");
+        runtime.initialize(null, "v26.11-Alpha.4", "JE", "26.2");
         assertTrue(runtime.getDataQueries().recipes().isEmpty());
+        assertTrue(runtime.getDataQueries().lootTables().isEmpty());
         assertFalse(runtime.getDataQueries().isInTag(TagType.ITEM,
                 DataKey.parse("aprism:smoke_ruby"), DataKey.parse("datamod:gems")));
     }
@@ -93,6 +103,11 @@ class DataQueriesRuntimeTest {
                     "{\"values\":[\"aprism:smoke_ruby\"]}");
             zipEntry(zos, "data/datamod/tags/block/blocks.json",
                     "{\"values\":[\"aprism:soak_block_1\"]}");
+            zipEntry(zos, "data/datamod/loot_table/blocks/smoke.json", """
+                    {"type":"minecraft:block","pools":[{"rolls":1.0,"entries":[
+                      {"type":"minecraft:item","name":"aprism:smoke_ruby"}]}],
+                     "random_sequence":"datamod:blocks/smoke"}
+                    """);
         }
     }
 

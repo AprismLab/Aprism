@@ -97,6 +97,11 @@ public final class GameBootstrapGate {
 
     private static final AtomicBoolean DISPATCHED = new AtomicBoolean(false);
 
+    /** Test hook: clears the once-per-JVM dispatch latch. */
+    static void resetForTests() {
+        DISPATCHED.set(false);
+    }
+
     private GameBootstrapGate() {
     }
 
@@ -136,15 +141,33 @@ public final class GameBootstrapGate {
         long timeoutMs = positiveLongProp(PROP_TIMEOUT_MS, 120_000L);
         Thread watcher = new Thread(() -> {
             long deadline = System.currentTimeMillis() + timeoutMs;
+            boolean reportedInProgress = false;
             try {
-                while (System.currentTimeMillis() < deadline) {
-                    Thread.sleep(pollMs);
+                while (true) {
                     if (isVanillaBootstrapped()) {
                         LoggerHolder.LOG.info(
                                 "[gate] vanilla bootstrap detected - dispatching deferred mod lifecycle");
                         dispatch.run();
                         return;
                     }
+                    if (System.currentTimeMillis() >= deadline) {
+                        if (isVanillaBootstrapInProgress()) {
+                            // v26.11-Alpha.4 live finding: failing open while
+                            // Bootstrap.bootStrap() is still inside Blocks/Items
+                            // class initialization deadlocks with the main thread.
+                            // Keep waiting until the completion marker lands.
+                            if (!reportedInProgress) {
+                                LoggerHolder.LOG.info(
+                                        "[gate] bootstrap still in progress after "
+                                                + timeoutMs
+                                                + " ms - waiting for completion instead of failing open");
+                                reportedInProgress = true;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    Thread.sleep(pollMs);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -200,6 +223,38 @@ public final class GameBootstrapGate {
             LoggerHolder.LOG.warning("[gate] probe unavailable ("
                     + reflectiveFailure.getClass().getSimpleName()
                     + ") - treating as not-yet-bootstrapped");
+            return false;
+        }
+    }
+
+    /**
+     * Reflective probe: true while vanilla has entered
+     * {@code Bootstrap.bootStrap()} but not yet written its completion marker.
+     * Dispatching during this window races vanilla static initializers.
+     *
+     * @return true when bootstrap has started and not yet completed
+     */
+    static boolean isVanillaBootstrapInProgress() {
+        try {
+            Class<?> bootstrap = Class.forName(probeClassName);
+            java.lang.reflect.Field durationField;
+            try {
+                durationField = bootstrap.getDeclaredField(VANILLA_DURATION_FIELD);
+            } catch (NoSuchFieldException legacyProfile) {
+                return false;
+            }
+            durationField.setAccessible(true);
+            Object value = durationField.get(null);
+            if (!(value instanceof java.util.concurrent.atomic.AtomicLong duration)
+                    || duration.get() > 0L) {
+                return false;
+            }
+            java.lang.reflect.Field entryField =
+                    bootstrap.getDeclaredField("isBootstrapped");
+            entryField.setAccessible(true);
+            Object entry = entryField.get(null);
+            return entry instanceof Boolean started && started;
+        } catch (Throwable reflectiveFailure) {
             return false;
         }
     }

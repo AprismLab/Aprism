@@ -19,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.aprism.api.data.DataFailure;
 import com.aprism.api.data.DataKey;
+import com.aprism.api.data.LootTableView;
 import com.aprism.api.data.RecipeView;
 import com.aprism.api.data.TagType;
 import com.aprism.api.data.TagView;
@@ -247,10 +248,122 @@ class DataQueriesImplTest {
     }
 
     @Test
+    void indexesLootTablesAndProjectsNestedItemEntries(@TempDir Path tmp) throws IOException {
+        Path mod = tmp.resolve("mymod");
+        write(mod, "data/mymod/loot_table/blocks/drop_block.json", """
+                {
+                  "type": "minecraft:block",
+                  "pools": [
+                    {
+                      "rolls": 1.0,
+                      "entries": [
+                        {"type": "minecraft:item", "name": "aprism:smoke_ruby"},
+                        {
+                          "type": "minecraft:alternatives",
+                          "children": [
+                            {"type": "minecraft:item", "name": "minecraft:diamond"},
+                            {
+                              "type": "minecraft:group",
+                              "children": [
+                                {"type": "minecraft:item", "name": "aprism:smoke_ruby"},
+                                {"type": "minecraft:dynamic", "name": "minecraft:contents"}
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "rolls": 2.0,
+                      "entries": [
+                        {"type": "minecraft:item", "name": "minecraft:emerald"}
+                      ]
+                    }
+                  ],
+                  "random_sequence": "mymod:blocks/drop_block"
+                }
+                """);
+        write(mod, "data/mymod/loot_table/entities/group/drop_entity.json", """
+                {
+                  "type": "minecraft:entity",
+                  "pools": [
+                    {"entries": [{"type": "minecraft:item", "name": "aprism:smoke_ruby"}]}
+                  ]
+                }
+                """);
+        DataQueriesImpl queries = queries(pack(mod, "mymod"));
+
+        assertEquals(2, queries.lootTables().size());
+        assertTrue(queries.failures().isEmpty());
+        assertEquals(List.of("mymod:blocks/drop_block", "mymod:entities/group/drop_entity"),
+                queries.lootTables().stream().map(t -> t.id().combined()).toList());
+
+        LootTableView block = queries.lootTable(DataKey.parse("mymod:blocks/drop_block"))
+                .orElseThrow();
+        assertEquals("minecraft:block", block.type());
+        assertEquals("mymod:blocks/drop_block", block.randomSequence());
+        assertEquals(2, block.poolCount());
+        assertEquals(List.of(DataKey.parse("aprism:smoke_ruby"),
+                DataKey.parse("minecraft:diamond"), DataKey.parse("minecraft:emerald")),
+                block.itemIds());
+        assertEquals("aprism/mymod", block.sourcePack());
+        assertTrue(block.rawJson().contains("drop_block"));
+
+        LootTableView entity = queries.lootTable(DataKey.parse("mymod:entities/group/drop_entity"))
+                .orElseThrow();
+        assertEquals("minecraft:entity", entity.type());
+        assertEquals("", entity.randomSequence());
+        assertEquals(1, entity.poolCount());
+        assertEquals(List.of(DataKey.parse("aprism:smoke_ruby")), entity.itemIds());
+
+        assertEquals(List.of("mymod:blocks/drop_block", "mymod:entities/group/drop_entity"),
+                queries.lootTablesProducing(DataKey.parse("aprism:smoke_ruby")).stream()
+                        .map(t -> t.id().combined()).toList());
+        assertEquals(List.of("mymod:blocks/drop_block"),
+                queries.lootTablesProducing(DataKey.parse("minecraft:diamond")).stream()
+                        .map(t -> t.id().combined()).toList());
+        assertTrue(queries.lootTablesProducing(DataKey.parse("aprism:absent")).isEmpty());
+        assertTrue(queries.lootTable((DataKey) null).isEmpty());
+        assertTrue(queries.lootTablesProducing(null).isEmpty());
+    }
+
+    @Test
+    void recordsMalformedLootTablesAsFailuresAndContinues(@TempDir Path tmp) throws IOException {
+        Path mod = tmp.resolve("mymod");
+        write(mod, "data/mymod/loot_table/good.json", """
+                {"type":"minecraft:block","pools":[{"entries":[
+                  {"type":"minecraft:item","name":"aprism:good"}]}]}
+                """);
+        write(mod, "data/mymod/loot_table/broken.json", "{nope");
+        write(mod, "data/mymod/loot_table/missing_type.json", "{\"pools\":[]}");
+        write(mod, "data/mymod/loot_table/bad_sequence.json",
+                "{\"type\":\"minecraft:block\",\"random_sequence\":5}");
+        write(mod, "data/mymod/loot_table/bad_pools.json",
+                "{\"type\":\"minecraft:block\",\"pools\":{}}");
+        write(mod, "data/mymod/loot_table/bad_pool_entry.json",
+                "{\"type\":\"minecraft:block\",\"pools\":[\"not-an-object\"]}");
+        DataQueriesImpl queries = queries(pack(mod, "mymod"));
+
+        assertEquals(1, queries.lootTables().size());
+        assertTrue(queries.lootTable(DataKey.parse("mymod:good")).isPresent());
+        assertEquals(5, queries.failures().size());
+        assertTrue(queries.failures().stream().anyMatch(f ->
+                f.path().equals("data/mymod/loot_table/broken.json")));
+        assertTrue(queries.failures().stream().anyMatch(f ->
+                f.path().equals("data/mymod/loot_table/missing_type.json")));
+        assertTrue(queries.failures().stream().anyMatch(f ->
+                f.path().equals("data/mymod/loot_table/bad_pool_entry.json")
+                        && f.message().contains("loot pool")));
+    }
+
+    @Test
     void emptyAndNullSnapshotsAreSafe() {
         DataQueriesImpl queries = new DataQueriesImpl();
         assertTrue(queries.recipes().isEmpty());
+        assertTrue(queries.lootTables().isEmpty());
         assertTrue(queries.failures().isEmpty());
+        assertTrue(queries.lootTable((DataKey) null).isEmpty());
+        assertTrue(queries.lootTablesProducing(null).isEmpty());
         assertEquals(0, queries.refreshFrom(null));
         queries.clear();
         assertEquals(0, queries.refreshFrom(List.of()));
@@ -268,23 +381,29 @@ class DataQueriesImplTest {
                 """);
         write(mod, "data/mymod/tags/item/smoke.json",
                 "{\"values\":[\"aprism:smoke_ruby\"]}");
+        write(mod, "data/mymod/loot_table/smoke_loot.json", """
+                {"type":"minecraft:block","pools":[{"entries":[
+                  {"type":"minecraft:item","name":"aprism:smoke_ruby"}]}],
+                 "random_sequence":"mymod:blocks/smoke_loot"}
+                """);
         write(mod, "data/mymod/recipe/broken.json", "{oops");
         DataQueriesImpl queries = queries(pack(mod, "mymod"));
         Path root = tmp.resolve("game");
 
-        Path report = DataReport.publish(root, "v26.11-Alpha.3", queries);
+        Path report = DataReport.publish(root, "v26.11-Alpha.4", queries);
 
         assertNotNull(report);
         assertEquals(root.resolve("aprism-data.json"), report);
-        assertNull(DataReport.publish(null, "v26.11-Alpha.3", queries));
+        assertNull(DataReport.publish(null, "v26.11-Alpha.4", queries));
         JsonObject doc = JsonParser.parseString(Files.readString(report, StandardCharsets.UTF_8))
                 .getAsJsonObject();
         assertEquals("aprism.data/v1", doc.get("schemaVersion").getAsString());
-        assertEquals("v26.11-Alpha.3", doc.get("aprismVersion").getAsString());
+        assertEquals("v26.11-Alpha.4", doc.get("aprismVersion").getAsString());
         JsonObject summary = doc.getAsJsonObject("summary");
         assertEquals(1, summary.get("recipes").getAsInt());
         assertEquals(1, summary.get("itemTags").getAsInt());
         assertEquals(0, summary.get("blockTags").getAsInt());
+        assertEquals(1, summary.get("lootTables").getAsInt());
         assertEquals(1, summary.get("failures").getAsInt());
         JsonObject recipe = doc.getAsJsonArray("recipes").get(0).getAsJsonObject();
         assertEquals("mymod:smoke", recipe.get("id").getAsString());
@@ -300,7 +419,14 @@ class DataQueriesImplTest {
         assertEquals("data/mymod/recipe/broken.json",
                 doc.getAsJsonArray("failures").get(0).getAsJsonObject()
                         .get("path").getAsString());
-        assertNotNull(DataReport.publish(root, "v26.11-Alpha.3", null));
+        JsonObject loot = doc.getAsJsonArray("lootTables").get(0).getAsJsonObject();
+        assertEquals("mymod:smoke_loot", loot.get("id").getAsString());
+        assertEquals("minecraft:block", loot.get("type").getAsString());
+        assertEquals("mymod:blocks/smoke_loot", loot.get("randomSequence").getAsString());
+        assertEquals(1, loot.get("poolCount").getAsInt());
+        assertEquals("aprism:smoke_ruby", loot.getAsJsonArray("items").get(0).getAsString());
+        assertEquals("aprism/mymod", loot.get("sourcePack").getAsString());
+        assertNotNull(DataReport.publish(root, "v26.11-Alpha.4", null));
     }
 
     private static DataQueriesImpl queries(AprismResourcePacks.StagedPack... packs) {

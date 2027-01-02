@@ -21,6 +21,7 @@ import java.util.logging.Logger;
 import com.aprism.api.data.DataFailure;
 import com.aprism.api.data.DataKey;
 import com.aprism.api.data.DataQueries;
+import com.aprism.api.data.LootTableView;
 import com.aprism.api.data.RecipeView;
 import com.aprism.api.data.TagType;
 import com.aprism.api.data.TagView;
@@ -32,8 +33,9 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 /**
- * Loader-side index and {@link DataQueries} implementation over the recipe and
- * item/block tag JSON shipped by staged mod packs (v26.11-Alpha.3).
+ * Loader-side index and {@link DataQueries} implementation over the recipe,
+ * item/block tag and loot table JSON shipped by staged mod packs
+ * (v26.11-Alpha.3; loot tables added in v26.11-Alpha.4).
  *
  * <p>The snapshot is built from {@link AprismResourcePacks} after mod packs are
  * staged and replaced atomically on each refresh. Parsing is fail-safe: a
@@ -62,7 +64,7 @@ public final class DataQueriesImpl implements DataQueries {
     /**
      * Refreshes from an explicit staged-pack list (used by tests and diagnostics).
      *
-     * @return number of indexed recipes plus tags
+     * @return number of indexed recipes plus tags plus loot tables
      */
     public synchronized int refreshFrom(List<AprismResourcePacks.StagedPack> packs) {
         Snapshot next = build(packs == null ? List.of() : packs);
@@ -70,9 +72,10 @@ public final class DataQueriesImpl implements DataQueries {
         LOG.info("Aprism data index: recipes=" + next.recipes.size()
                 + ", itemTags=" + next.tags(TagType.ITEM).size()
                 + ", blockTags=" + next.tags(TagType.BLOCK).size()
+                + ", lootTables=" + next.lootTables.size()
                 + ", failures=" + next.failures.size());
         return next.recipes.size() + next.tags(TagType.ITEM).size()
-                + next.tags(TagType.BLOCK).size();
+                + next.tags(TagType.BLOCK).size() + next.lootTables.size();
     }
 
     /** Clears the snapshot (runtime shutdown/tests). */
@@ -108,8 +111,34 @@ public final class DataQueriesImpl implements DataQueries {
     }
 
     @Override
-    public List<TagView> tags(TagType type) {
-        return snapshot.tags(type);
+    public List<LootTableView> lootTables() {
+        return snapshot.lootTables;
+    }
+
+    @Override
+    public Optional<LootTableView> lootTable(DataKey id) {
+        if (id == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(snapshot.lootTableById.get(id));
+    }
+
+    @Override
+    public List<LootTableView> lootTablesProducing(DataKey itemId) {
+        if (itemId == null) {
+            return List.of();
+        }
+        List<LootTableView> out = new ArrayList<>();
+        for (LootTableView table : snapshot.lootTables) {
+            if (table.itemIds().contains(itemId)) {
+                out.add(table);
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    @Override
+    public List<TagView> tags(TagType type) {        return snapshot.tags(type);
     }
 
     @Override
@@ -159,13 +188,14 @@ public final class DataQueriesImpl implements DataQueries {
     private static Snapshot build(List<AprismResourcePacks.StagedPack> packs) {
         List<DataFailure> failures = new ArrayList<>();
         Map<DataKey, RecipeView> recipes = new LinkedHashMap<>();
+        Map<DataKey, LootTableView> lootTables = new LinkedHashMap<>();
         Map<TagKey, TagAccumulator> tags = new LinkedHashMap<>();
         for (AprismResourcePacks.StagedPack pack : packs) {
             if (pack == null || pack.index() == null) {
                 continue;
             }
             try {
-                indexPack(pack, recipes, tags, failures);
+                indexPack(pack, recipes, tags, lootTables, failures);
             } catch (RuntimeException e) {
                 failures.add(new DataFailure(pack.id(), "",
                         "data index error: " + safeMessage(e)));
@@ -194,16 +224,24 @@ public final class DataQueriesImpl implements DataQueries {
         for (RecipeView recipe : recipeList) {
             recipeMap.put(recipe.id(), recipe);
         }
+        List<LootTableView> lootList = new ArrayList<>(lootTables.values());
+        lootList.sort(Comparator.comparing(t -> t.id().combined()));
+        Map<DataKey, LootTableView> lootMap = new LinkedHashMap<>();
+        for (LootTableView table : lootList) {
+            lootMap.put(table.id(), table);
+        }
         return new Snapshot(List.copyOf(recipeList), Collections.unmodifiableMap(recipeMap),
+                List.copyOf(lootList), Collections.unmodifiableMap(lootMap),
                 tagById, List.copyOf(failures));
     }
 
     private static void indexPack(AprismResourcePacks.StagedPack pack,
             Map<DataKey, RecipeView> recipes, Map<TagKey, TagAccumulator> tags,
-            List<DataFailure> failures) {
+            Map<DataKey, LootTableView> lootTables, List<DataFailure> failures) {
         ModResourceIndex index = pack.index();
         for (String ns : index.namespaces(ModResourceIndex.Kind.DATA)) {
             indexRecipes(pack, index, ns, recipes, failures);
+            indexLootTables(pack, index, ns, lootTables, failures);
             for (TagType type : TagType.values()) {
                 indexTags(pack, index, ns, type, tags, failures);
             }
@@ -241,6 +279,78 @@ public final class DataQueriesImpl implements DataQueries {
                     extractResults(root), pack.id(), GSON.toJson(root));
             if (recipes.put(id, view) != null) {
                 LOG.fine("Data index: recipe " + id.combined() + " replaced by pack " + pack.id());
+            }
+        }
+    }
+
+    private static void indexLootTables(AprismResourcePacks.StagedPack pack,
+            ModResourceIndex index, String namespace, Map<DataKey, LootTableView> lootTables,
+            List<DataFailure> failures) {
+        String prefix = "loot_table";
+        for (String path : index.list(ModResourceIndex.Kind.DATA, namespace, prefix)) {
+            if (!path.startsWith(prefix + "/") || !path.endsWith(".json")) {
+                continue;
+            }
+            String relative = path.substring(prefix.length() + 1, path.length() - ".json".length());
+            String logicalPath = "data/" + namespace + "/" + path;
+            DataKey id;
+            try {
+                id = DataKey.parse(namespace + ":" + relative);
+            } catch (IllegalArgumentException e) {
+                failures.add(new DataFailure(pack.id(), logicalPath,
+                        "invalid loot table id: " + safeMessage(e)));
+                continue;
+            }
+            JsonObject root = readObject(pack, namespace, path, logicalPath, failures);
+            if (root == null) {
+                continue;
+            }
+            String type = stringField(root, "type");
+            if (type == null || type.isBlank()) {
+                failures.add(new DataFailure(pack.id(), logicalPath,
+                        "missing string field 'type'"));
+                continue;
+            }
+            String randomSequence = "";
+            if (root.has("random_sequence")) {
+                JsonElement randomEl = root.get("random_sequence");
+                if (randomEl == null || !randomEl.isJsonPrimitive()
+                        || !randomEl.getAsJsonPrimitive().isString()) {
+                    failures.add(new DataFailure(pack.id(), logicalPath,
+                            "field 'random_sequence' is not a string"));
+                    continue;
+                }
+                randomSequence = randomEl.getAsString();
+            }
+            int poolCount = 0;
+            LinkedHashSet<DataKey> itemIds = new LinkedHashSet<>();
+            if (root.has("pools")) {
+                JsonElement poolsEl = root.get("pools");
+                if (poolsEl == null || !poolsEl.isJsonArray()) {
+                    failures.add(new DataFailure(pack.id(), logicalPath,
+                            "field 'pools' is not an array"));
+                    continue;
+                }
+                poolCount = poolsEl.getAsJsonArray().size();
+                boolean badPool = false;
+                for (JsonElement poolEl : poolsEl.getAsJsonArray()) {
+                    if (poolEl == null || !poolEl.isJsonObject()) {
+                        failures.add(new DataFailure(pack.id(), logicalPath,
+                                "loot pool is not a JSON object"));
+                        badPool = true;
+                        break;
+                    }
+                    collectLootEntries(poolEl.getAsJsonObject().get("entries"), itemIds);
+                }
+                if (badPool) {
+                    continue;
+                }
+            }
+            LootTableView view = new LootTableView(id, type, randomSequence, poolCount,
+                    List.copyOf(itemIds), pack.id(), GSON.toJson(root));
+            if (lootTables.put(id, view) != null) {
+                LOG.fine("Data index: loot table " + id.combined()
+                        + " replaced by pack " + pack.id());
             }
         }
     }
@@ -432,13 +542,18 @@ public final class DataQueriesImpl implements DataQueries {
     private static final class Snapshot {
         private final List<RecipeView> recipes;
         private final Map<DataKey, RecipeView> recipeById;
+        private final List<LootTableView> lootTables;
+        private final Map<DataKey, LootTableView> lootTableById;
         private final Map<TagType, Map<DataKey, TagView>> tagById;
         private final List<DataFailure> failures;
 
         private Snapshot(List<RecipeView> recipes, Map<DataKey, RecipeView> recipeById,
+                List<LootTableView> lootTables, Map<DataKey, LootTableView> lootTableById,
                 Map<TagType, Map<DataKey, TagView>> tagById, List<DataFailure> failures) {
             this.recipes = recipes;
             this.recipeById = recipeById;
+            this.lootTables = lootTables;
+            this.lootTableById = lootTableById;
             this.tagById = tagById;
             this.failures = failures;
         }
@@ -448,7 +563,7 @@ public final class DataQueriesImpl implements DataQueries {
             for (TagType type : TagType.values()) {
                 emptyTags.put(type, Map.of());
             }
-            return new Snapshot(List.of(), Map.of(), emptyTags, List.of());
+            return new Snapshot(List.of(), Map.of(), List.of(), Map.of(), emptyTags, List.of());
         }
 
         private List<TagView> tags(TagType type) {
@@ -457,6 +572,47 @@ public final class DataQueriesImpl implements DataQueries {
             }
             Map<DataKey, TagView> map = tagById.get(type);
             return map == null ? List.of() : List.copyOf(map.values());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Best-effort loot table projection
+    // ------------------------------------------------------------------
+
+    private static void collectLootEntries(JsonElement element, Set<DataKey> out) {
+        if (element == null) {
+            return;
+        }
+        if (element.isJsonArray()) {
+            for (JsonElement child : element.getAsJsonArray()) {
+                collectLootEntrySpec(child, out);
+            }
+        } else {
+            collectLootEntrySpec(element, out);
+        }
+    }
+
+    private static void collectLootEntrySpec(JsonElement element, Set<DataKey> out) {
+        if (element == null || !element.isJsonObject()) {
+            return;
+        }
+        JsonObject object = element.getAsJsonObject();
+        String type = stringField(object, "type");
+        if (type != null && (type.equals("minecraft:item") || type.endsWith(":item"))) {
+            String name = stringField(object, "name");
+            if (name != null) {
+                try {
+                    out.add(DataKey.parse(name));
+                } catch (IllegalArgumentException ignored) {
+                    // Raw JSON stays authoritative; malformed projections are omitted.
+                }
+            }
+        }
+        if (object.has("children")) {
+            collectLootEntries(object.get("children"), out);
+        }
+        if (object.has("entries")) {
+            collectLootEntries(object.get("entries"), out);
         }
     }
 
