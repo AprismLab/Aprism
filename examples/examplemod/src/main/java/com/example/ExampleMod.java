@@ -7,6 +7,9 @@ import java.util.logging.Logger;
 
 import com.aprism.api.AprismContext;
 import com.aprism.api.IAprismMod;
+import com.aprism.api.data.DataKey;
+import com.aprism.api.data.RecipeView;
+import com.aprism.api.data.TagType;
 import com.aprism.api.gameevent.GameTickEvent;
 import com.aprism.api.gameevent.WorldLoadEvent;
 import com.aprism.api.gameevent.WorldUnloadEvent;
@@ -170,5 +173,28 @@ public final class ExampleMod implements IAprismMod {
                 + ", channelRegistered="
                 + context.getNetworkRegistry().isChannelRegistered("examplemod:smoke")
                 + ", settingsKeys=" + context.getSettings().keys().size());
+        // v26.11-Alpha.3 live proof: read-only DataQueries over staged mod data.
+        DataKey recipeId = DataKey.parse("examplemod:smoke_ruby");
+        RecipeView recipe = context.getDataQueries().recipe(recipeId).orElse(null);
+        DataKey ruby = DataKey.parse("aprism:smoke_ruby");
+        DataKey itemTag = DataKey.parse("examplemod:smoke_rubies");
+        DataKey blockTag = DataKey.parse("examplemod:smoke_blocks");
+        context.getLogger().info("[ExampleMod] DataQueries recipe=" + recipeId.combined()
+                + " present=" + (recipe != null)
+                + " type=" + (recipe == null ? "none" : recipe.type())
+                + " ingredients=" + (recipe == null ? "[]" : recipe.ingredientIds())
+                + " results=" + (recipe == null ? "[]" : recipe.resultIds())
+                + " recipesProducing=" + context.getDataQueries().recipesProducing(ruby).stream()
+                        .map(r -> r.id().combined()).toList()
+                + " itemTag=" + itemTag.combined()
+                + " entries=" + context.getDataQueries()
+                        .resolvedTagEntries(TagType.ITEM, itemTag)
+                + " itemTagOk=" + context.getDataQueries().isInTag(TagType.ITEM, ruby, itemTag)
+                + " blockTag=" + blockTag.combined()
+                + " entries=" + context.getDataQueries()
+                        .resolvedTagEntries(TagType.BLOCK, blockTag)
+                + " blockTagOk=" + context.getDataQueries().isInTag(
+                        TagType.BLOCK, DataKey.parse("aprism:soak_block_1"), blockTag)
+                + " failures=" + context.getDataQueries().failures().size());
     }
 }

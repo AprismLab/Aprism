@@ -68,6 +68,7 @@ class AprismContextImplTest {
         assertThat(context.getBlockRegistry()).isSameAs(runtime.getGameRegistries().blocks());
         assertThat(context.getEntityRegistry()).isSameAs(runtime.getGameRegistries().entities());
         assertThat(context.getTickScheduler()).isSameAs(runtime.getTickScheduler());
+        assertThat(context.getDataQueries()).isSameAs(runtime.getDataQueries());
     }
 
     @Test

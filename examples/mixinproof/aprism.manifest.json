@@ -9,7 +9,7 @@
     "main": ["com.example.mixinproof.MixinProofMod"]
   },
   "mixins": ["mixinproof.mixins.json"],
-  "depends": {"aprism": ">=26.11-Alpha.2"},
+  "depends": {"aprism": ">=26.11-Alpha.3"},
   "platforms": {},
   "accessWidener": null,
   "provides": [],

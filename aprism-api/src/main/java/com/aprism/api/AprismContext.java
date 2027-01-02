@@ -129,4 +129,18 @@ public interface AprismContext {
         throw new UnsupportedOperationException(
                 "getTickScheduler not supported by this context implementation");
     }
+
+    /**
+     * Returns the read-only query surface over recipe and item/block tag JSON
+     * shipped by staged Aprism mod packs (v26.11-Alpha.3). The snapshot is
+     * assembled during mod loading from mod-contributed data only; it does not
+     * replace Minecraft's live recipe/tag registries and is not refreshed by
+     * later {@code /reload} calls in this release.
+     *
+     * @return the data query surface
+     */
+    default com.aprism.api.data.DataQueries getDataQueries() {
+        throw new UnsupportedOperationException(
+                "getDataQueries not supported by this context implementation");
+    }
 }

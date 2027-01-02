@@ -139,4 +139,9 @@ public final class AprismContextImpl implements AprismContext {
     public TickScheduler getTickScheduler() {
         return AprismRuntime.instance().getTickScheduler();
     }
+
+    @Override
+    public com.aprism.api.data.DataQueries getDataQueries() {
+        return AprismRuntime.instance().getDataQueries();
+    }
 }

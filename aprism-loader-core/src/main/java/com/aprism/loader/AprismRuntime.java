@@ -30,6 +30,8 @@ import com.aprism.loader.remap.BytecodeRemapper;
 import com.aprism.loader.remap.McProfile;
 import com.aprism.loader.resources.AprismResourcePacks;
 import com.aprism.loader.resources.ContentAssetAudit;
+import com.aprism.loader.data.DataQueriesImpl;
+import com.aprism.loader.data.DataReport;
 import com.aprism.loader.remap.Remapper;
 import com.aprism.loader.remap.SrgMappings;
 import com.aprism.loader.remap.TinyMappings;
@@ -162,6 +164,8 @@ public final class AprismRuntime {
     private GameEventHookInstaller gameEventHookInstaller;
     /** Typed game-content registries (v26.3-Alpha.2, QA0 gap #2). */
     private final GameRegistries gameRegistries = new GameRegistries();
+    /** Loader-side recipe/tag snapshot over staged mod data packs (v26.11-Alpha.3). */
+    private final DataQueriesImpl dataQueries = new DataQueriesImpl();
     /** Networking registry (v26.3-Alpha.3, QA0 gap #4). */
     private final NetworkingRegistry networkingRegistry = new NetworkingRegistry();
     /** Network transport installer (v26.5-Alpha.8). */
@@ -311,6 +315,7 @@ public final class AprismRuntime {
         this.extensionLoader = new ExtensionLoader(aprismVersion, mcEdit, mcVersion);
         this.mods.clear();
         this.modContexts.clear();
+        this.dataQueries.clear();
         this.failedMods.clear();
         this.bedrockMods.clear();
         this.loadedExtensions.clear();
@@ -707,6 +712,14 @@ public final class AprismRuntime {
      */
     public ResourceReloadRegistry getResourceReloadRegistry() {
         return resourceReloadRegistry;
+    }
+
+    /**
+     * @return the read-only recipe/tag query surface over staged mod data packs
+     *         (v26.11-Alpha.3)
+     */
+    public com.aprism.api.data.DataQueries getDataQueries() {
+        return dataQueries;
     }
 
     /**
@@ -1519,6 +1532,10 @@ public final class AprismRuntime {
         // before any PackRepository is constructed by the game.
         if (!"BE".equalsIgnoreCase(mcEdit)) {
             AprismResourcePacks.install(getMods());
+            // v26.11-Alpha.3: build the loader-side recipe/tag query snapshot
+            // from the same staged mod data and publish machine-readable evidence.
+            dataQueries.refreshFrom(AprismResourcePacks.stagedPacksSnapshot());
+            publishDataReport();
         }
         // v26.6-Alpha.2 MDL integration: publish the machine-readable status
         // file so external tooling (mdl diagnose, installer reports) can query
@@ -2283,6 +2300,22 @@ public final class AprismRuntime {
     }
 
     /**
+     * Publishes the loader-side recipe/tag snapshot to
+     * {@code <gameRoot>/aprism-data.json} (v26.11-Alpha.3). Fail-safe: a
+     * failed report never disrupts loading.
+     */
+    private void publishDataReport() {
+        if ("BE".equalsIgnoreCase(mcEdit) || gameRoot == null) {
+            return;
+        }
+        try {
+            DataReport.publish(gameRoot, aprismVersion, dataQueries);
+        } catch (Throwable t) {
+            LOG.warning("Aprism data report failed: " + t);
+        }
+    }
+
+    /**
      * Convenience: runs the full common lifecycle (PREINIT -> INIT -> SETUP ->
      * COMPLETE). Skips CLIENT/SERVER since those are distribution-specific.
      */
@@ -2581,6 +2614,8 @@ public final class AprismRuntime {
         }
         // v26.3-Alpha.2: clear the typed game-content registries.
         gameRegistries.clear();
+        // v26.11-Alpha.3: drop the loader-side mod data query snapshot.
+        dataQueries.clear();
         // v26.10-Alpha.8: shut down the network bridge and detach its transport.
         if (productionNetworkBridge != null) {
             productionNetworkBridge.shutdown();
