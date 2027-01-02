@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "examplemod:item/proof_ruby"
+    "layer0": "aprism:item/smoke_ruby"
   }
 }

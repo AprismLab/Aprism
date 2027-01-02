@@ -95,6 +95,11 @@ public final class AprismResourcePacks {
         FAILED_LOGGED.clear();
     }
 
+    /** Returns the current staged packs (read-only snapshot, v26.11-Alpha.2). */
+    public static List<StagedPack> stagedPacksSnapshot() {
+        return stagedPacks;
+    }
+
     /** Returns the current staged pack summaries. */
     public static List<PackSummary> stagedSummaries() {
         List<PackSummary> out = new ArrayList<>();

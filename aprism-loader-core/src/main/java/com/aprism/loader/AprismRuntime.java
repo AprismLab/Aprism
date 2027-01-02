@@ -29,6 +29,7 @@ import com.aprism.api.ModContainer;
 import com.aprism.loader.remap.BytecodeRemapper;
 import com.aprism.loader.remap.McProfile;
 import com.aprism.loader.resources.AprismResourcePacks;
+import com.aprism.loader.resources.ContentAssetAudit;
 import com.aprism.loader.remap.Remapper;
 import com.aprism.loader.remap.SrgMappings;
 import com.aprism.loader.remap.TinyMappings;
@@ -1648,6 +1649,7 @@ public final class AprismRuntime {
                 } catch (Throwable t) {
                     LOG.warning("Content binding failed: " + t);
                 }
+                publishContentAssetReport();
             }
         }
         // v26.10-Alpha.6: activate the production event path after mods have
@@ -1772,6 +1774,9 @@ public final class AprismRuntime {
         rebuildModList();
         StatusPublisher.publish(gameRoot, StatusPublisher.buildSnapshot(
                 aprismVersion, mcEdit, mcVersion, "LOADED", modListRegistry, loadReport));
+        // v26.11-Alpha.2: publish the canonical asset audit after the final
+        // content lifecycle (registration may happen outside pre-freeze).
+        publishContentAssetReport();
         // Emit the startup load report (timing + per-unit outcomes) so
         // launcher users can see exactly what loaded and what failed.
         LOG.info("\n" + loadReport.toSummary(aprismVersion));
@@ -2257,6 +2262,23 @@ public final class AprismRuntime {
             } catch (Throwable t) {
                 LOG.warning("Pre-freeze content binding failed: " + t);
             }
+            publishContentAssetReport();
+        }
+    }
+
+    /**
+     * Publishes the canonical content-asset audit to
+     * {@code <gameRoot>/aprism-assets.json} (v26.11-Alpha.2). Fail-safe: a
+     * failed audit never disrupts loading.
+     */
+    private void publishContentAssetReport() {
+        if ("BE".equalsIgnoreCase(mcEdit) || gameRoot == null) {
+            return;
+        }
+        try {
+            ContentAssetAudit.publish(gameRoot, aprismVersion, gameRegistries);
+        } catch (Throwable t) {
+            LOG.warning("Content asset audit failed: " + t);
         }
     }
 

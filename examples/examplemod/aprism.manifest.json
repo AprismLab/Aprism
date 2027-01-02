@@ -1,4 +1,4 @@
-﻿{
+{
   "schemaVersion": 1,
   "id": "examplemod",
   "version": "1.0.0",
@@ -9,7 +9,7 @@
     "main": ["com.example.ExampleMod"]
   },
   "mixins": [],
-  "depends": {"aprism": ">=26.11-Alpha.1"},
+  "depends": {"aprism": ">=26.11-Alpha.2"},
   "platforms": {},
   "accessWidener": null,
   "provides": [],
